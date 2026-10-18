@@ -3,4 +3,5 @@ sketch-tui/
 line
 line-debug
 
-.vscode/
+.*/
+.*

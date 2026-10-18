@@ -1,4 +1,5 @@
 #include "buffer.h"
+#include "config.h"
 #include "sk_tui.h"
 #include <unistd.h>
 #include <sys/ioctl.h>
@@ -7,7 +8,7 @@
 #include <string.h>
 #include <stdint.h>
 
-static char* copy_string(const char *s) {
+static char* copy_string(const char* s) {
     size_t len = strlen(s);
     char *copy = malloc(len + 1);
     if (copy == NULL) {
@@ -18,7 +19,7 @@ static char* copy_string(const char *s) {
     return copy;
 }
 
-void buffer_init(Buffer *buffer) {
+void buffer_init(Buffer* buffer) {
     buffer->filename = NULL;
     buffer->data = NULL;
     buffer->line_offsets = NULL;
@@ -27,6 +28,7 @@ void buffer_init(Buffer *buffer) {
     buffer->cursor_row = 0;
     buffer->line_count = 0;
     buffer->top = 0;
+    buffer->left_col = 0;
     buffer->size.height = 1.0;
     buffer->size.width = 1.0;
     buffer->position.row = 1;
@@ -40,7 +42,7 @@ void buffer_free(Buffer *buffer) {
     buffer_init(buffer);
 }
 
-int buffer_open(Buffer *buffer, const char *filename) {
+int buffer_open(Buffer* buffer, const char* filename) {
     FILE *fp = fopen(filename, "rb");
     if (fp == NULL) {
         return -1;
@@ -124,68 +126,84 @@ int buffer_open(Buffer *buffer, const char *filename) {
 
     // 重置视口和光标
     buffer->top = 0;
+    buffer->left_col = 0;
     buffer->cursor_row = 0;
     buffer->cursor_col = 0;
     return 0;
 }
 
-// 从 data 里取出第 line 行的起始指针和长度
-// 返回该行长度；若行号越界返回 -1
-static int get_line(const Buffer *b, int line, const char **start) {
-    if (line < 0 || (size_t)line >= b->line_count) return -1;
-    *start = b->data + b->line_offsets[line];
-    size_t end = (line + 1 < (int)b->line_count)
-               ? b->line_offsets[line + 1] - 1   // 减掉 '\n'
-               : b->length;
-    return (int)(end - b->line_offsets[line]);
+// 行长度不包括 LF 或 CRLF，光标可以停在最后一个字符之后。
+size_t get_line_length(const Buffer* b, size_t row) {
+    if (row >= b->line_count) return 0;
+    size_t start = b->line_offsets[row];
+    size_t end = row + 1 < b->line_count ? b->line_offsets[row + 1] : b->length;
+    if (end > start && b->data[end - 1] == '\n') {
+        end--;
+        if (end > start && b->data[end - 1] == '\r') end--;
+    }
+    return end - start;
 }
 
 void buffer_resize(Buffer* buf, Size s) {
     buf->size = s;
 }
 
-
-void render_buffer(Buffer* b) {
-    int t_height = get_terminal_height()-1;
-    int t_width = get_terminal_width();
-
-    int edit_rows = t_height*(b->size.height)-1;   // 最后两行留给状态栏/命令行
-    int edit_cols = t_width*(b->size.width);   // 最后两行留给状态栏/命令行
-
-
-    char buf[8192];
-    int n = 0;
-
-    for (int i = 0; i < edit_rows; i++) {
-        int file_line = b->top + i;
-        const char *p;
-        int len = get_line(b, file_line, &p);
-
-        // 定位到屏幕第 i+1 行第 1 列
-        n += snprintf(buf + n, sizeof(buf) - n, "\033[%d;1H", i + 1);
-
-        if (len < 0) {
-            // 文件没有这一行：清空整行
-            n += snprintf(buf + n, sizeof(buf) - n, "\033[K");
-        } else {
-            // 输出该行内容
-            if (len > (int)sizeof(buf) - n - 16) len = (int)sizeof(buf) - n - 16;
-            memcpy(buf + n, p, len);
-            n += len;
-            n += snprintf(buf + n, sizeof(buf) - n, "\033[K");  // 擦掉行尾
-        }
-    }
-    POS start = {edit_rows, 0};
-    POS end = {edit_rows, edit_cols};
-    Color bg = {0xBC, 0xFF, 0x55};
-    Color fg = {0, 0, 0};
-
-    n = set_bg(buf, n, 8192, bg);
-    n = set_fg(buf, n, 8192, fg);
-    n = fill_bar(start, end, buf, n, 8192);
-    //n = fill_text(start, char *text, int text_len, char *buf, n, 8192);
-    n = reset_color(buf, n, 8192);
-
-    write(STDOUT_FILENO, buf, n);
+static void viewport_size(const Buffer* b, int* rows, int* cols) {
+    int available_rows = get_terminal_height() - (int)b->position.row;
+    int available_cols = get_terminal_width() - (int)b->position.col + 1;
+    *rows = (int)(available_rows * b->size.height) - 1;
+    *cols = (int)(available_cols * b->size.width);
+    if (*rows > available_rows - 1) *rows = available_rows - 1;
+    if (*cols > available_cols) *cols = available_cols;
+    if (*rows < 1) *rows = 1;
+    if (*cols < 1) *cols = 1;
 }
 
+void ensure_cursor_visible(Buffer* b) {
+    int rows, cols;
+    viewport_size(b, &rows, &cols);
+    if (b->cursor_row < b->top) b->top = b->cursor_row;
+    if (b->cursor_row - b->top >= rows) b->top = b->cursor_row - rows + 1;
+    if (b->cursor_col < b->left_col) b->left_col = b->cursor_col;
+    if (b->cursor_col - b->left_col >= cols) b->left_col = b->cursor_col - cols + 1;
+}
+
+void render_buffer(Buffer* b) {
+    int rows, cols;
+    viewport_size(b, &rows, &cols);
+    ensure_cursor_visible(b);
+
+    // 逐行输出，避免长文件填满原来的固定大小整屏缓冲区。
+    for (int i = 0; i < rows; i++) {
+        POS position = {b->position.row + i, b->position.col};
+        char command[64];
+        int n = mov_cur(position, command, 0, sizeof(command));
+        write(STDOUT_FILENO, command, n);
+        write(STDOUT_FILENO, "\033[K", 3);
+
+        size_t row = (size_t)b->top + i;
+        size_t length = get_line_length(b, row);
+        if (length > (size_t)b->left_col) {
+            size_t visible = length - b->left_col;
+            if (visible > (size_t)cols) visible = (size_t)cols;
+            write(STDOUT_FILENO, b->data + b->line_offsets[row] + b->left_col, visible);
+        }
+    }
+
+    POS start = {b->position.row + rows, b->position.col};
+    if (start.row <= (unsigned int)get_terminal_height()) {
+        char command[128];
+        int n = mov_cur(start, command, 0, sizeof(command));
+        n = set_bg(command, n, sizeof(command), config.state_bar_bg);
+        n = set_fg(command, n, sizeof(command), config.state_bar_txt);
+        write(STDOUT_FILENO, command, n);
+        char spaces[256];
+        memset(spaces, ' ', sizeof(spaces));
+        for (int remaining = cols; remaining > 0;) {
+            int count = remaining > (int)sizeof(spaces) ? (int)sizeof(spaces) : remaining;
+            write(STDOUT_FILENO, spaces, count);
+            remaining -= count;
+        }
+        write(STDOUT_FILENO, "\033[0m", 4);
+    }
+}

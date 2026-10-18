@@ -1,11 +1,15 @@
 #include "sk_tui.h"
 #include "buffer.h"
 #include "screen.h"
+#include "input.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include <termios.h>
+#include <sys/ioctl.h>
 #include <signal.h>
 #include <string.h>
+#include <errno.h>
 
 #define ENTER_ALT_SCREEN "\033[?1049h\033[2J\033[3J\033[H"
 #define LEAVE_ALT_SCREEN "\033[?1049l"
@@ -13,12 +17,48 @@
 static volatile sig_atomic_t in_alt_screen = 0;
 static volatile sig_atomic_t need_resize = 0;
 static volatile sig_atomic_t need_exit = 0;
+static struct termios g_orig_termios;
+static int raw_mode_enabled = 0;
+
+// 进入原始模式：逐字符读取，不回显
+int enable_raw_mode(void) {
+    if (raw_mode_enabled) return 0;
+    if (tcgetattr(STDIN_FILENO, &g_orig_termios) == -1) return -1;
+
+    struct termios raw = g_orig_termios;
+    // 非规范、无回显模式；保留 ISIG，让 Ctrl+C 仍然产生 SIGINT。
+    raw.c_lflag &= ~(ICANON | ECHO);
+    // 关闭输入流控制，防止 Ctrl+Q / Ctrl+S 被终端拦截
+    raw.c_iflag &= ~(IXON | ICRNL);
+    // 设置 read 至少返回 1 个字符，且无超时
+    raw.c_cc[VMIN]  = 1;
+    raw.c_cc[VTIME] = 0;
+
+    if (tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw) == -1) return -1;
+    raw_mode_enabled = 1;
+    return 0;
+}
+
+// 恢复原始终端属性
+void disable_raw_mode(void) {
+    if (!raw_mode_enabled) return;
+    int result;
+    do {
+        result = tcsetattr(STDIN_FILENO, TCSAFLUSH, &g_orig_termios);
+    } while (result == -1 && errno == EINTR);
+    if (result == -1) {
+        perror("line: could not restore terminal");
+        return;
+    }
+    raw_mode_enabled = 0;
+}
 
 void cleanup_exit(int status, Screen* screen) {
     if (in_alt_screen) {
         write(STDOUT_FILENO, LEAVE_ALT_SCREEN, sizeof(LEAVE_ALT_SCREEN) - 1);
         in_alt_screen = 0;
     }
+    disable_raw_mode();
     screen_free(screen);
     exit(status);
 }
@@ -71,6 +111,11 @@ int main(int argc, char **argv) {
     sa_winch.sa_flags = 0;   // 不用 SA_RESTART，让 sleep 被打断
     sigaction(SIGWINCH, &sa_winch, NULL);
 
+    if (enable_raw_mode() == -1) {
+        perror("line: could not enable raw mode");
+        cleanup_exit(EXIT_FAILURE, &screen);
+    }
+
     //write(STDOUT_FILENO, ENTER_ALT_SCREEN, sizeof(ENTER_ALT_SCREEN) - 1);
     enter_alt_screen();
     in_alt_screen = 1;
@@ -85,7 +130,9 @@ int main(int argc, char **argv) {
             //draw_statusbar(get_terminal_height()-1);
             refresh(&screen);
         }
-        sleep(1);
+        Key k = get_key();
+        if (!need_exit)
+            handle_key(k, screen.buf_list[screen.focus]);
     }
 
     cleanup_exit(EXIT_SUCCESS, &screen);

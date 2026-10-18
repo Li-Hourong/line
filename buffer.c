@@ -24,11 +24,11 @@ void buffer_init(Buffer* buffer) {
     buffer->data = NULL;
     buffer->line_offsets = NULL;
     buffer->length = 0;
-    buffer->cursor_col = 0;
-    buffer->cursor_row = 0;
+    buffer->cursor_col = 1;
+    buffer->cursor_row = 1;
     buffer->line_count = 0;
-    buffer->top = 0;
-    buffer->left_col = 0;
+    buffer->top = 1;
+    buffer->left_col = 1;
     buffer->size.height = 1.0;
     buffer->size.width = 1.0;
     buffer->position.row = 1;
@@ -125,18 +125,18 @@ int buffer_open(Buffer* buffer, const char* filename) {
     }
 
     // 重置视口和光标
-    buffer->top = 0;
-    buffer->left_col = 0;
-    buffer->cursor_row = 0;
-    buffer->cursor_col = 0;
+    buffer->top = 1;
+    buffer->left_col = 1;
+    buffer->cursor_row = 1;
+    buffer->cursor_col = 1;
     return 0;
 }
 
 // 行长度不包括 LF 或 CRLF，光标可以停在最后一个字符之后。
 size_t get_line_length(const Buffer* b, size_t row) {
-    if (row >= b->line_count) return 0;
-    size_t start = b->line_offsets[row];
-    size_t end = row + 1 < b->line_count ? b->line_offsets[row + 1] : b->length;
+    if (row < 1 || row > b->line_count) return 0;
+    size_t start = b->line_offsets[row - 1];
+    size_t end = row < b->line_count ? b->line_offsets[row] : b->length;
     if (end > start && b->data[end - 1] == '\n') {
         end--;
         if (end > start && b->data[end - 1] == '\r') end--;
@@ -183,10 +183,11 @@ void render_buffer(Buffer* b) {
 
         size_t row = (size_t)b->top + i;
         size_t length = get_line_length(b, row);
-        if (length > (size_t)b->left_col) {
-            size_t visible = length - b->left_col;
+        size_t column_offset = (size_t)b->left_col - 1;
+        if (length > column_offset) {
+            size_t visible = length - column_offset;
             if (visible > (size_t)cols) visible = (size_t)cols;
-            write(STDOUT_FILENO, b->data + b->line_offsets[row] + b->left_col, visible);
+            write(STDOUT_FILENO, b->data + b->line_offsets[row - 1] + column_offset, visible);
         }
     }
 

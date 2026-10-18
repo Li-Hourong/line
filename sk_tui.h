@@ -7,6 +7,7 @@ typedef struct {
 } Color;
 
 typedef struct {
+    // 终端坐标：第一行、第一列均为 1。
     unsigned int row, col;
 } POS;
 

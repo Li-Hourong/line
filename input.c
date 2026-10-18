@@ -1,4 +1,5 @@
 #include "input.h"
+#include "buffer.h"
 #include "sk_tui.h"
 #include <poll.h>
 #include <unistd.h>
@@ -61,6 +62,8 @@ Key get_key(void) {
             case 'B': return KEY_DOWN;
             case 'C': return KEY_RIGHT;
             case 'D': return KEY_LEFT;
+            case 'H': return KEY_HOME;
+            case 'F': return KEY_END;
             default: return KEY_NONE;
         }
     }
@@ -72,28 +75,52 @@ void handle_key(Key k, Buffer *buffer) {
 
     switch (k) {
         case KEY_UP:
-            if (buffer->cursor_row > 0) buffer->cursor_row--;
+            if (buffer->cursor_row > 1) buffer->cursor_row--;
             break;
         case KEY_DOWN:
             if (buffer->cursor_row < INT_MAX &&
-                (size_t)buffer->cursor_row + 1 < buffer->line_count)
+                (size_t)buffer->cursor_row < buffer->line_count)
                 buffer->cursor_row++;
             break;
         case KEY_LEFT:
-            if (buffer->cursor_col > 0) buffer->cursor_col--;
+            if (buffer->cursor_col > 1) {
+                if(buffer->cursor_col <= get_line_length(buffer, buffer->cursor_row))
+                    buffer->cursor_col--;
+                else buffer->cursor_col = get_line_length(buffer, buffer->cursor_row);
+            }
+            else if (buffer->cursor_col == 1 && buffer->cursor_row>1) {
+                buffer->cursor_row--;
+                buffer->cursor_col = get_line_length(buffer, buffer->cursor_row);
+            }
             break;
         case KEY_RIGHT:
             if (buffer->cursor_col < INT_MAX &&
-                (size_t)buffer->cursor_col < get_line_length(buffer, buffer->cursor_row))
+                (size_t)buffer->cursor_col <= get_line_length(buffer, buffer->cursor_row))
                 buffer->cursor_col++;
+            else if (buffer->cursor_col < INT_MAX && 
+                (size_t)buffer->cursor_col > get_line_length(buffer, buffer->cursor_row) &&
+                buffer->cursor_row < buffer->line_count
+            ) {
+                buffer->cursor_col = 1;
+                buffer->cursor_row++;
+            }
             break;
+        case KEY_HOME:
+            buffer->cursor_col = 1;
+            break;
+        case KEY_END: {
+            size_t length = get_line_length(buffer, buffer->cursor_row);
+            buffer->cursor_col = length < INT_MAX ? (int)length + 1 : INT_MAX;
+            break;
+        }
         default:
             return;
     }
 
-    // 上下移动到短行时，停在该行末尾；空文件保持 (0, 0)。
+    // 上下移动到短行时，停在该行末尾；空文件保持 (1, 1)。
     size_t length = get_line_length(buffer, buffer->cursor_row);
-    if ((size_t)buffer->cursor_col > length) buffer->cursor_col = (int)length;
+    //if ((size_t)(buffer->cursor_col - 1) > length)
+    //    buffer->cursor_col = (int)length + 1;
 
     int old_top = buffer->top;
     int old_left = buffer->left_col;
@@ -102,8 +129,12 @@ void handle_key(Key k, Buffer *buffer) {
         render_buffer(buffer);
 
     POS position = buffer->position;
+    if ((size_t)(buffer->cursor_col - 1) > length) {
+        position.col += (int)length + 1 - buffer->left_col;
+    } else {
+        position.col += buffer->cursor_col - buffer->left_col;
+    }
     position.row += buffer->cursor_row - buffer->top;
-    position.col += buffer->cursor_col - buffer->left_col;
     char output[64];
     int n = mov_cur(position, output, 0, sizeof(output));
     if (n > 0 && (size_t)n < sizeof(output))

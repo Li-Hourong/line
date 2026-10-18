@@ -7,7 +7,9 @@ typedef enum Key {
     KEY_UP,
     KEY_DOWN,
     KEY_LEFT,
-    KEY_RIGHT
+    KEY_RIGHT,
+    KEY_HOME,
+    KEY_END
 } Key;
 
 // 在非规范终端模式下读取方向键；无输入、未知键或中断时返回 KEY_NONE。

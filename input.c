@@ -70,57 +70,36 @@ Key get_key(void) {
     return KEY_NONE;
 }
 
-void handle_key(Key k, Buffer *buffer) {
+void handle_key(Key k, Buffer* buffer) {
     if (buffer == NULL || k == KEY_NONE) return;
 
     switch (k) {
         case KEY_UP:
-            if (buffer->cursor_row > 1) buffer->cursor_row--;
-            break;
+            buffer->cur_pos.row--;
+        break;
         case KEY_DOWN:
-            if (buffer->cursor_row < INT_MAX &&
-                (size_t)buffer->cursor_row < buffer->line_count)
-                buffer->cursor_row++;
-            break;
+            if (buffer->cur_pos.row < INT_MAX) buffer->cur_pos.row++;
+        break;
         case KEY_LEFT:
-            if (buffer->cursor_col > 1) {
-                if(buffer->cursor_col <= get_line_length(buffer, buffer->cursor_row))
-                    buffer->cursor_col--;
-                else buffer->cursor_col = get_line_length(buffer, buffer->cursor_row);
-            }
-            else if (buffer->cursor_col == 1 && buffer->cursor_row>1) {
-                buffer->cursor_row--;
-                buffer->cursor_col = get_line_length(buffer, buffer->cursor_row);
-            }
-            break;
+            buffer->cur_pos.col = buffer->actual_cur_pos.col - 1;
+        break;
         case KEY_RIGHT:
-            if (buffer->cursor_col < INT_MAX &&
-                (size_t)buffer->cursor_col <= get_line_length(buffer, buffer->cursor_row))
-                buffer->cursor_col++;
-            else if (buffer->cursor_col < INT_MAX && 
-                (size_t)buffer->cursor_col > get_line_length(buffer, buffer->cursor_row) &&
-                buffer->cursor_row < buffer->line_count
-            ) {
-                buffer->cursor_col = 1;
-                buffer->cursor_row++;
-            }
-            break;
+            buffer->cur_pos.col = buffer->actual_cur_pos.col;
+            if (buffer->cur_pos.col < INT_MAX) buffer->cur_pos.col++;
+        break;
         case KEY_HOME:
-            buffer->cursor_col = 1;
+            buffer->cur_pos.col = 0;
             break;
         case KEY_END: {
-            size_t length = get_line_length(buffer, buffer->cursor_row);
-            buffer->cursor_col = length < INT_MAX ? (int)length + 1 : INT_MAX;
+            size_t length = get_line_length(buffer, buffer->actual_cur_pos.row);
+            buffer->cur_pos.col = length < INT_MAX ? (int)length : INT_MAX;
             break;
         }
         default:
             return;
     }
 
-    // 上下移动到短行时，停在该行末尾；空文件保持 (1, 1)。
-    size_t length = get_line_length(buffer, buffer->cursor_row);
-    //if ((size_t)(buffer->cursor_col - 1) > length)
-    //    buffer->cursor_col = (int)length + 1;
+    check_cur(buffer);
 
     int old_top = buffer->top;
     int old_left = buffer->left_col;
@@ -129,14 +108,58 @@ void handle_key(Key k, Buffer *buffer) {
         render_buffer(buffer);
 
     POS position = buffer->position;
-    if ((size_t)(buffer->cursor_col - 1) > length) {
-        position.col += (int)length + 1 - buffer->left_col;
-    } else {
-        position.col += buffer->cursor_col - buffer->left_col;
-    }
-    position.row += buffer->cursor_row - buffer->top;
+    position.col += buffer->actual_cur_pos.col - buffer->left_col;
+    position.row += buffer->actual_cur_pos.row - buffer->top;
     char output[64];
     int n = mov_cur(position, output, 0, sizeof(output));
     if (n > 0 && (size_t)n < sizeof(output))
         write(STDOUT_FILENO, output, n);
+}
+
+static int line_end(const Buffer *b, int row) {
+    size_t length = get_line_length(b, (size_t)row);
+    return length > INT_MAX ? INT_MAX : (int)length;
+}
+
+void check_cur(Buffer* b) {
+    if (b == NULL) return;
+    if (b->line_count == 0) {
+        b->cur_pos = (Offset){0, 0};
+        b->actual_cur_pos = b->cur_pos;
+        return;
+    }
+
+    // actual_cur_pos 仍是移动前的位置，用它判断本次是否改变了行。
+    int row_changed = b->cur_pos.row != b->actual_cur_pos.row;
+    size_t last = b->line_count - 1;
+    int last_row = last > INT_MAX ? INT_MAX : (int)last;
+    if (b->cur_pos.row < 0) b->cur_pos.row = 0;
+    if (b->cur_pos.row > last_row) b->cur_pos.row = last_row;
+
+    int end = line_end(b, b->cur_pos.row);
+    if (!row_changed) {
+        // 水平移动越过行首/行尾时跨行；文件首尾则停住。
+        if (b->cur_pos.col < 0) {
+            if (b->cur_pos.row > 0) {
+                b->cur_pos.row--;
+                b->cur_pos.col = line_end(b, b->cur_pos.row);
+            } else {
+                b->cur_pos.col = 0;
+            }
+        } else if (b->cur_pos.col > end) {
+            if (b->cur_pos.row < last_row) {
+                b->cur_pos.row++;
+                b->cur_pos.col = 0;
+            } else {
+                b->cur_pos.col = end;
+            }
+        }
+    } else if (b->cur_pos.col < 0) {
+        b->cur_pos.col = 0;
+    }
+
+    // 垂直移动只限制实际位置，保留 cur_pos.col 供回到长行时恢复。
+    b->actual_cur_pos = b->cur_pos;
+    end = line_end(b, b->cur_pos.row);
+    if (b->actual_cur_pos.col > end) b->actual_cur_pos.col = end;
 }

@@ -8,6 +8,11 @@ typedef struct  {
     float height, width;
 } Size;
 
+// 文档内的相对位置，从 (0, 0) 开始；与终端使用的 POS 区分。
+typedef struct {
+    int row, col;
+} Offset;
+
 typedef struct Buffer {
     char* filename;
     char* data;
@@ -15,10 +20,11 @@ typedef struct Buffer {
     size_t line_count;
     size_t* line_offsets; // 数组下标和文件字节偏移仍从 0 开始
 
-    int top;        // 视口首行的文件行号，从 1 开始
-    int left_col;   // 视口首列的文件列号，从 1 开始
-    int cursor_row; // 文件行号，从 1 开始；空文件为 1
-    int cursor_col; // 文件字节列号，从 1 开始；行末插入位置为行长度 + 1
+    int top;        // 视口顶部相对文档起点的行偏移，从 0 开始
+    int left_col;   // 视口左侧相对文档起点的字节偏移，从 0 开始
+    Offset cur_pos;        // 目标位置，上下移动时保留目标列
+    Offset actual_cur_pos; // 实际位置，列偏移不超过当前行长度
+
     POS position;  // 缓冲区在终端上的起点，从 (1, 1) 开始
     Size size;
 
@@ -29,7 +35,7 @@ void buffer_free(Buffer* buffer);
 int buffer_open(Buffer* buffer, const char *filename);
 void buffer_resize(Buffer* buffer, Size s);
 void render_buffer(Buffer *b);
-// row 从 1 开始；返回不含换行符的字节数，空行或无效行返回 0。
+// row 从 0 开始；返回不含换行符的字节数，空行或无效行返回 0。
 size_t get_line_length(const Buffer *buffer, size_t row);
 void ensure_cursor_visible(Buffer *buffer);
 

@@ -24,11 +24,13 @@ void buffer_init(Buffer* buffer) {
     buffer->data = NULL;
     buffer->line_offsets = NULL;
     buffer->length = 0;
-    buffer->cursor_col = 1;
-    buffer->cursor_row = 1;
+    buffer->cur_pos.row = 0;
+    buffer->cur_pos.col = 0;
+    buffer->actual_cur_pos.row = 0;
+    buffer->actual_cur_pos.col = 0;
     buffer->line_count = 0;
-    buffer->top = 1;
-    buffer->left_col = 1;
+    buffer->top = 0;
+    buffer->left_col = 0;
     buffer->size.height = 1.0;
     buffer->size.width = 1.0;
     buffer->position.row = 1;
@@ -125,18 +127,20 @@ int buffer_open(Buffer* buffer, const char* filename) {
     }
 
     // 重置视口和光标
-    buffer->top = 1;
-    buffer->left_col = 1;
-    buffer->cursor_row = 1;
-    buffer->cursor_col = 1;
+    buffer->top = 0;
+    buffer->left_col = 0;
+    buffer->cur_pos.row = 0;
+    buffer->cur_pos.col = 0;
+    buffer->actual_cur_pos.row = 0;
+    buffer->actual_cur_pos.col = 0;
     return 0;
 }
 
 // 行长度不包括 LF 或 CRLF，光标可以停在最后一个字符之后。
 size_t get_line_length(const Buffer* b, size_t row) {
-    if (row < 1 || row > b->line_count) return 0;
-    size_t start = b->line_offsets[row - 1];
-    size_t end = row < b->line_count ? b->line_offsets[row] : b->length;
+    if (row >= b->line_count) return 0;
+    size_t start = b->line_offsets[row];
+    size_t end = row + 1 < b->line_count ? b->line_offsets[row + 1] : b->length;
     if (end > start && b->data[end - 1] == '\n') {
         end--;
         if (end > start && b->data[end - 1] == '\r') end--;
@@ -162,10 +166,10 @@ static void viewport_size(const Buffer* b, int* rows, int* cols) {
 void ensure_cursor_visible(Buffer* b) {
     int rows, cols;
     viewport_size(b, &rows, &cols);
-    if (b->cursor_row < b->top) b->top = b->cursor_row;
-    if (b->cursor_row - b->top >= rows) b->top = b->cursor_row - rows + 1;
-    if (b->cursor_col < b->left_col) b->left_col = b->cursor_col;
-    if (b->cursor_col - b->left_col >= cols) b->left_col = b->cursor_col - cols + 1;
+    if (b->actual_cur_pos.row < b->top) b->top = b->actual_cur_pos.row;
+    if (b->actual_cur_pos.row - b->top >= rows) b->top = b->actual_cur_pos.row - rows + 1;
+    if (b->actual_cur_pos.col < b->left_col) b->left_col = b->actual_cur_pos.col;
+    if (b->actual_cur_pos.col - b->left_col >= cols) b->left_col = b->actual_cur_pos.col - cols + 1;
 }
 
 void render_buffer(Buffer* b) {
@@ -183,11 +187,11 @@ void render_buffer(Buffer* b) {
 
         size_t row = (size_t)b->top + i;
         size_t length = get_line_length(b, row);
-        size_t column_offset = (size_t)b->left_col - 1;
+        size_t column_offset = (size_t)b->left_col;
         if (length > column_offset) {
             size_t visible = length - column_offset;
             if (visible > (size_t)cols) visible = (size_t)cols;
-            write(STDOUT_FILENO, b->data + b->line_offsets[row - 1] + column_offset, visible);
+            write(STDOUT_FILENO, b->data + b->line_offsets[row] + column_offset, visible);
         }
     }
 

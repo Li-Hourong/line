@@ -11,10 +11,17 @@ typedef struct {
     unsigned int row, col;
 } POS;
 
-
+typedef struct Cursor {
+    Color cursor_color;
+    Color line_color;
+    int pattern; // 1, 2 for block 3, 4 for underscore 5, 6 for |
+} Cursor;
 
 void clear_screen();
 int mov_cur(POS p, char* buf, int n , size_t cap);
+int set_cur_color(Color c, char* buf, int n, size_t cap);
+int set_cur_pattern(int pattern, char* buf, int n, size_t cap);
+void reset_cursor();
 int fill_text(POS start, char* text, int text_len, char* buf, int n, size_t cap);
 int fill_bar(POS start, POS end, char *buf, int n, size_t cap);
 int fill_line(POS start, POS end, char *buf, int n, size_t cap);

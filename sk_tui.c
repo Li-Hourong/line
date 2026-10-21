@@ -29,6 +29,30 @@ int mov_cur(POS p, char* buf, int n, size_t cap) {
     return n + w;
 }
 
+int set_cur_color(Color c, char* buf, int n, size_t cap) {
+    if (n < 0 || (size_t)n >= cap) return n;
+    int w = snprintf(buf+n, cap-n, "\033]12;#%02X%02X%02X\007",
+                     (unsigned int)c.r, (unsigned int)c.g, (unsigned int)c.b);
+    if (w < 0 || (size_t)w >= cap - n) return (int)cap;
+    return n + w;
+}
+
+int set_cur_pattern(int pattern, char* buf, int n, size_t cap) {
+    if (n < 0 || (size_t)n >= cap) return n;
+    int w = snprintf(buf+n, cap-n, "\033[%d q", pattern);
+    if (w < 0 || (size_t)w >= cap - n) return (int)cap;
+    return n + w;
+}
+
+void reset_cursor() {
+    char command[64];
+    Color origin = {0xFF,0xFF,0xFF};
+    int n = set_cur_color(origin, command, 0, sizeof(command));
+    n = set_cur_pattern(1, command, n, sizeof(command));
+    write(STDOUT_FILENO, command, n);
+}
+
+
 void clear_screen() {
     write(STDOUT_FILENO, "\033[2J", 4);
 }

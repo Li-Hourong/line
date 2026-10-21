@@ -17,3 +17,8 @@ cleanup_exit:
     release resource
 
 # SCREEN FRAME BUFFER
+
+# TODO: 
+1. gap_buf
+2. int type; in Buffer (to distinguish text_buffer and others)
+3. saving files

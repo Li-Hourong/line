@@ -1,3 +1,4 @@
+#include "config.h"
 #include "sk_tui.h"
 #include "buffer.h"
 #include "screen.h"
@@ -60,6 +61,7 @@ void cleanup_exit(int status, Screen* screen) {
     }
     disable_raw_mode();
     screen_free(screen);
+    reset_cursor();
     exit(status);
 }
 
@@ -120,6 +122,13 @@ int main(int argc, char **argv) {
     enter_alt_screen();
     in_alt_screen = 1;
 
+    //set cursor
+    char command[32];
+    int n = set_cur_color(config.cursor_config.cursor_color, command, 0, sizeof(command));
+    n = set_cur_pattern(config.cursor_config.pattern, command, n, sizeof(command));
+    write(STDOUT_FILENO, command, n);
+    
+    
     refresh(&screen);
     while (!need_exit) {
         if (need_resize) {

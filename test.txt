@@ -1,3 +1,4 @@
+
 void render_screen(Screen* s){
     for(int i = 0;i<s->buf_count;i++) {
         render_buffer(s->buf_list[i]);

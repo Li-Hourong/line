@@ -46,6 +46,11 @@ void render_buffer(Buffer *b);
 size_t get_line_length(const Buffer *buffer, size_t row);
 // 字节列偏移转换为显示列；不修改用于编辑的 cur_pos / actual_cur_pos。
 int get_display_col(const Buffer *buffer, size_t row, size_t byte_col);
+// 逻辑字节偏移上的 UTF-8 字符边界，非法字节按单字节处理。
+size_t buffer_next_char(const Buffer *buffer, size_t position);
+size_t buffer_prev_char(const Buffer *buffer, size_t position);
+// 将行内字节偏移对齐到字符边界；forward 非零时向后对齐，否则向前。
+int buffer_align_col(const Buffer *buffer, size_t row, int byte_col, int forward);
 // 使用实际位置和视口计算终端绝对坐标，统一供按键处理和重绘调用。
 POS buffer_cursor_position(const Buffer *buffer);
 void ensure_cursor_visible(Buffer *buffer);

@@ -1,7 +1,6 @@
 #ifndef _SCREEN_
 #define _SCREEN_
 #include "buffer.h"
-#include "state.h"
 //#include "cli.h"
 
 

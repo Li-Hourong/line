@@ -111,7 +111,7 @@ static int edit_text(Key key, Buffer *b) {
         ? b->line_offsets[b->actual_cur_pos.row] + b->actual_cur_pos.col : 0;
     size_t count = 0;
     int inserting = key != KEY_BACKSPACE && key != KEY_DELETE;
-    char bytes[2];
+    char bytes[4];
     if (inserting) {
         if (key == KEY_TAB) {
             if (config.tab_space <= 0) return 0;
@@ -137,11 +137,11 @@ static int edit_text(Key key, Buffer *b) {
                 size_t row = (size_t)b->actual_cur_pos.row - 1;
                 size_t end = b->line_offsets[row] + get_line_length(b, row);
                 count = position - end;
-            }
+            } else count = position - buffer_prev_char(b, position);
             position -= count;
         } else {
             if (position == b->length) return 0;
-            count = 1;
+            count = buffer_next_char(b, position) - position;
             if (gap_buffer_get(&b->data, position) == '\r' &&
                 position + 1 < b->length && gap_buffer_get(&b->data, position + 1) == '\n')
                 count = 2;
@@ -266,7 +266,13 @@ void check_cur(Buffer* b) {
     }
 
     // 垂直移动只限制实际位置，保留 cur_pos.col 供回到长行时恢复。
+    if (!row_changed) {
+        int forward = b->cur_pos.row == b->actual_cur_pos.row &&
+                      b->cur_pos.col > b->actual_cur_pos.col;
+        b->cur_pos.col = buffer_align_col(b, b->cur_pos.row, b->cur_pos.col, forward);
+    }
     b->actual_cur_pos = b->cur_pos;
     end = line_end(b, b->cur_pos.row);
     if (b->actual_cur_pos.col > end) b->actual_cur_pos.col = end;
+    b->actual_cur_pos.col = buffer_align_col(b, b->actual_cur_pos.row, b->actual_cur_pos.col, 0);
 }

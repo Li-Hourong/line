@@ -1,4 +1,4 @@
-#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
 #include "buffer.h"
 #include "config.h"
 #include "sk_tui.h"
@@ -12,6 +12,7 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <limits.h>
+#include <wchar.h>
 
 static char* copy_string(const char* s) {
     size_t len = strlen(s);
@@ -230,15 +231,89 @@ static size_t tab_width(size_t column) {
     return stop - column % stop;
 }
 
+typedef struct {
+    size_t bytes;
+    wchar_t codepoint;
+    int valid;
+} TextChar;
+
+// 通过逻辑偏移读取 UTF-8，支持字符跨 gap；非法字节独立作为一个替代字符处理。
+static TextChar text_char(const Buffer *b, size_t position, size_t end) {
+    TextChar ch = {1, 0, 0};
+    if (position >= end) return ch;
+    unsigned char first = gap_buffer_get(&b->data, position);
+    if (first < 0x80) return (TextChar){1, first, 1};
+    size_t count;
+    uint32_t value, minimum;
+    if (first >= 0xc2 && first <= 0xdf) { count = 2; value = first & 0x1f; minimum = 0x80; }
+    else if (first >= 0xe0 && first <= 0xef) { count = 3; value = first & 0x0f; minimum = 0x800; }
+    else if (first >= 0xf0 && first <= 0xf4) { count = 4; value = first & 0x07; minimum = 0x10000; }
+    else return ch;
+    if (count > end - position) return ch;
+    for (size_t i = 1; i < count; i++) {
+        unsigned char byte = gap_buffer_get(&b->data, position + i);
+        if ((byte & 0xc0) != 0x80) return ch;
+        value = (value << 6) | (byte & 0x3f);
+    }
+    if (value < minimum || value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff)) return ch;
+    return (TextChar){count, (wchar_t)value, 1};
+}
+
+static int char_width(TextChar ch, size_t column) {
+    if (!ch.valid) return 1;
+    if (ch.codepoint == '\t') return (int)tab_width(column);
+    if (ch.codepoint < 32 || ch.codepoint == 127) return 1;
+    int width = wcwidth(ch.codepoint);
+    return width < 0 ? 1 : width;
+}
+
+size_t buffer_next_char(const Buffer *b, size_t position) {
+    size_t length = gap_buffer_length(&b->data);
+    if (position >= length) return length;
+    return position + text_char(b, position, length).bytes;
+}
+
+size_t buffer_prev_char(const Buffer *b, size_t position) {
+    size_t length = gap_buffer_length(&b->data);
+    if (position > length) position = length;
+    if (position == 0) return 0;
+    size_t start = position - 1;
+    for (int i = 0; i < 3 && start > 0; i++) {
+        if ((gap_buffer_get(&b->data, start) & 0xc0) != 0x80) break;
+        start--;
+    }
+    TextChar ch = text_char(b, start, length);
+    return ch.valid && start + ch.bytes == position ? start : position - 1;
+}
+
+int buffer_align_col(const Buffer *b, size_t row, int byte_col, int forward) {
+    size_t length = get_line_length(b, row);
+    if (byte_col <= 0 || length == 0) return 0;
+    size_t target = (size_t)byte_col > length ? length : (size_t)byte_col;
+    size_t start = b->line_offsets[row], column = 0;
+    while (column < target) {
+        size_t count = text_char(b, start + column, start + length).bytes;
+        if (count > target - column) {
+            size_t aligned = forward ? column + count : column;
+            return aligned > INT_MAX ? INT_MAX : (int)aligned;
+        }
+        column += count;
+    }
+    return (int)target;
+}
+
 int get_display_col(const Buffer *b, size_t row, size_t byte_col) {
     size_t length = get_line_length(b, row);
     if (byte_col > length) byte_col = length;
-    size_t column = 0;
-    for (size_t i = 0; i < byte_col; i++) {
-        unsigned char ch = gap_buffer_get(&b->data, b->line_offsets[row] + i);
-        size_t width = ch == '\t' ? tab_width(column) : 1;
+    size_t column = 0, offset = 0;
+    while (offset < byte_col) {
+        size_t start = b->line_offsets[row];
+        TextChar ch = text_char(b, start + offset, start + length);
+        if (ch.bytes > byte_col - offset) break;
+        size_t width = (size_t)char_width(ch, column);
         if (width > INT_MAX - column) return INT_MAX;
         column += width;
+        offset += ch.bytes;
     }
     return (int)column;
 }
@@ -290,20 +365,36 @@ void render_buffer(Buffer* b) {
         size_t right = left + (size_t)cols;
         size_t column = 0, used = 0;
         char text[256];
-        for (size_t j = 0; j < length && column < right; j++) {
-            unsigned char ch = gap_buffer_get(&b->data, b->line_offsets[row] + j);
-            size_t next = column + (ch == '\t' ? tab_width(column) : 1);
-            // 视口可能从一个 Tab 的中间开始，只输出可见的空格。
+        int last_visible = 0;
+        for (size_t j = 0; j < length && column <= right;) {
+            size_t offset = b->line_offsets[row] + j;
+            TextChar ch = text_char(b, offset, b->line_offsets[row] + length);
+            size_t width = (size_t)char_width(ch, column);
+            if (column == right && width > 0) break;
+            size_t next = column + width;
             size_t begin = column < left ? left : column;
             size_t end = next > right ? right : next;
-            for (size_t cell = begin; cell < end; cell++) {
-                text[used++] = ch == '\t' ? ' ' : (char)ch;
-                if (used == sizeof(text)) {
+            int complete = column >= left && next <= right;
+            if ((width && complete && ch.valid && ch.codepoint >= 32 && ch.codepoint != 127) ||
+                (width == 0 && last_visible && ch.valid)) {
+                // 只输出完整 UTF-8 字符，不能在视口边缘输出半个宽字符。
+                if (sizeof(text) - used < ch.bytes) {
                     write(STDOUT_FILENO, text, used);
                     used = 0;
                 }
+                used += gap_buffer_read(&b->data, offset, text + used, ch.bytes);
+            } else {
+                for (size_t cell = begin; cell < end; cell++) {
+                    text[used++] = complete && ch.codepoint != '\t' ? '?' : ' ';
+                    if (used == sizeof(text)) {
+                        write(STDOUT_FILENO, text, used);
+                        used = 0;
+                    }
+                }
             }
+            if (width) last_visible = complete;
             column = next;
+            j += ch.bytes;
         }
         if (used) write(STDOUT_FILENO, text, used);
     }

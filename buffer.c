@@ -11,6 +11,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <limits.h>
 
 static char* copy_string(const char* s) {
     size_t len = strlen(s);
@@ -224,6 +225,31 @@ void buffer_resize(Buffer* buf, Size s) {
     buf->size = s;
 }
 
+static size_t tab_width(size_t column) {
+    size_t stop = config.tab_space > 0 ? (size_t)config.tab_space : 1;
+    return stop - column % stop;
+}
+
+int get_display_col(const Buffer *b, size_t row, size_t byte_col) {
+    size_t length = get_line_length(b, row);
+    if (byte_col > length) byte_col = length;
+    size_t column = 0;
+    for (size_t i = 0; i < byte_col; i++) {
+        unsigned char ch = gap_buffer_get(&b->data, b->line_offsets[row] + i);
+        size_t width = ch == '\t' ? tab_width(column) : 1;
+        if (width > INT_MAX - column) return INT_MAX;
+        column += width;
+    }
+    return (int)column;
+}
+
+POS buffer_cursor_position(const Buffer *b) {
+    POS position = b->position;
+    position.row += b->actual_cur_pos.row - b->top;
+    position.col += get_display_col(b, b->actual_cur_pos.row, b->actual_cur_pos.col) - b->left_col;
+    return position;
+}
+
 static void viewport_size(const Buffer* b, int* rows, int* cols) {
     int available_rows = get_terminal_height() - (int)b->position.row;
     int available_cols = get_terminal_width() - (int)b->position.col + 1;
@@ -240,8 +266,9 @@ void ensure_cursor_visible(Buffer* b) {
     viewport_size(b, &rows, &cols);
     if (b->actual_cur_pos.row < b->top) b->top = b->actual_cur_pos.row;
     if (b->actual_cur_pos.row - b->top >= rows) b->top = b->actual_cur_pos.row - rows + 1;
-    if (b->actual_cur_pos.col < b->left_col) b->left_col = b->actual_cur_pos.col;
-    if (b->actual_cur_pos.col - b->left_col >= cols) b->left_col = b->actual_cur_pos.col - cols + 1;
+    int column = get_display_col(b, b->actual_cur_pos.row, b->actual_cur_pos.col);
+    if (column < b->left_col) b->left_col = column;
+    if (column - b->left_col >= cols) b->left_col = column - cols + 1;
 }
 
 void render_buffer(Buffer* b) {
@@ -259,21 +286,26 @@ void render_buffer(Buffer* b) {
 
         size_t row = (size_t)b->top + i;
         size_t length = get_line_length(b, row);
-        size_t column_offset = (size_t)b->left_col;
-        if (length > column_offset) {
-            size_t visible = length - column_offset;
-            if (visible > (size_t)cols) visible = (size_t)cols;
-            size_t offset = b->line_offsets[row] + column_offset;
-            char text[256];
-            while (visible) {
-                size_t count = visible > sizeof(text) ? sizeof(text) : visible;
-                count = gap_buffer_read(&b->data, offset, text, count);
-                if (count == 0) break;
-                write(STDOUT_FILENO, text, count);
-                offset += count;
-                visible -= count;
+        size_t left = (size_t)b->left_col;
+        size_t right = left + (size_t)cols;
+        size_t column = 0, used = 0;
+        char text[256];
+        for (size_t j = 0; j < length && column < right; j++) {
+            unsigned char ch = gap_buffer_get(&b->data, b->line_offsets[row] + j);
+            size_t next = column + (ch == '\t' ? tab_width(column) : 1);
+            // 视口可能从一个 Tab 的中间开始，只输出可见的空格。
+            size_t begin = column < left ? left : column;
+            size_t end = next > right ? right : next;
+            for (size_t cell = begin; cell < end; cell++) {
+                text[used++] = ch == '\t' ? ' ' : (char)ch;
+                if (used == sizeof(text)) {
+                    write(STDOUT_FILENO, text, used);
+                    used = 0;
+                }
             }
+            column = next;
         }
+        if (used) write(STDOUT_FILENO, text, used);
     }
 
 }

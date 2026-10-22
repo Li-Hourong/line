@@ -1,4 +1,3 @@
-#define _XOPEN_SOURCE 700
 #include "screen.h"
 #include "config.h"
 #include "buffer.h"
@@ -7,7 +6,7 @@
 #include <unistd.h>
 #include <stdio.h>
 #include <string.h>
-#include <wchar.h>
+#include <limits.h>
 
 #define MAX_BUF 16
 
@@ -31,9 +30,7 @@ void render_screen(Screen* s){
 
     render_state(s);
     
-    POS start = s->buf_list[s->focus]->position;
-    start.row += s->buf_list[s->focus]->actual_cur_pos.row - s->buf_list[s->focus]->top;
-    start.col += s->buf_list[s->focus]->actual_cur_pos.col - s->buf_list[s->focus]->left_col;
+    POS start = buffer_cursor_position(s->buf_list[s->focus]);
     char t[64];
     int n = 0;
     n = mov_cur(start, t, n, sizeof(t));
@@ -48,90 +45,45 @@ void add_buf(Screen* s, Buffer* buf) {
 void render_cli();
 
 
-// 按终端列宽截断文件名，避免长路径覆盖右侧位置；控制字符显示为 ?。
-static void state_text(const char *text, int columns) {
-    mbstate_t state = {0};
-    size_t remaining = strlen(text);
-    while (remaining && columns > 0) {
-        wchar_t ch;
-        size_t count = mbrtowc(&ch, text, remaining, &state);
-        int width;
-        if (count == (size_t)-1 || count == (size_t)-2) {
-            memset(&state, 0, sizeof(state));
-            count = 1;
-            width = -1;
-        } else {
-            if (count == 0) break;
-            width = wcwidth(ch);
-        }
-        if (width < 0) {
-            write(STDOUT_FILENO, "?", 1);
-            columns--;
-        } else {
-            if (width > columns) break;
-            write(STDOUT_FILENO, text, count);
-            columns -= width;
-        }
-        text += count;
-        remaining -= count;
-    }
-}
-
 void render_state(Screen* s) {
     if (s == NULL || s->buf_list == NULL || s->focus < 0 || s->focus >= s->buf_count)
         return;
     Buffer *b = s->buf_list[s->focus];
-    if (b == NULL) return;
-    int height = get_terminal_height();
-    int cols = get_terminal_width();
-    if (height < 2 || cols < 1) return;
+    int height = get_terminal_height(), cols = get_terminal_width();
+    if (b == NULL || height < 2 || cols < 1) return;
 
+    size_t cap = (size_t)cols * (MB_LEN_MAX + 1) + 256;
+    char *command = malloc(cap);
+    if (command == NULL) return;
     POS begin = {(unsigned int)height - 1, 1};
-    char command[128];
-    int n = mov_cur(begin, command, 0, sizeof(command));
-    n = set_bg(command, n, sizeof(command), config.state_bar_bg);
-    n = set_fg(command, n, sizeof(command), config.state_bar_txt);
-    write(STDOUT_FILENO, command, n);
-
-    // 分块填满整行，不受固定命令缓冲区长度限制。
-    char spaces[256];
-    memset(spaces, ' ', sizeof(spaces));
-    for (int remaining = cols; remaining > 0;) {
-        int count = remaining > (int)sizeof(spaces) ? (int)sizeof(spaces) : remaining;
-        write(STDOUT_FILENO, spaces, count);
-        remaining -= count;
-    }
+    POS end = {begin.row, (unsigned int)cols + 1}; // fill_bar 的终点不包含在内
+    int n = set_bg(command, 0, cap, config.state_bar_bg);
+    n = fill_bar(begin, end, command, n, cap);
+    n = set_bg(command, n, cap, config.state_bar_bg); // fill_bar 会恢复颜色
+    n = set_fg(command, n, cap, config.state_bar_txt);
 
     char location[64];
-    int location_length = snprintf(location, sizeof(location), "%lld:%lld",
-        (long long)b->actual_cur_pos.row + 1, (long long)b->actual_cur_pos.col + 1);
+    int length = snprintf(location, sizeof(location), "%lld:%lld",
+        (long long)b->actual_cur_pos.row + 1,
+        (long long)get_display_col(b, b->actual_cur_pos.row, b->actual_cur_pos.col) + 1);
     int right_edge = cols > 1 ? cols - 1 : cols;
-    int visible = location_length < right_edge ? location_length : right_edge;
+    int visible = length < right_edge ? length : right_edge;
     POS right = {begin.row, (unsigned int)(right_edge - visible + 1)};
-    n = mov_cur(right, command, 0, sizeof(command));
-    write(STDOUT_FILENO, command, n);
-    write(STDOUT_FILENO, location + location_length - visible, visible);
+    n = fill_text(right, location + length - visible, visible, command, n, cap);
 
-    // 两端留一个空格；窄窗口中优先显示光标位置。
-    int left_col = cols > 2 ? 2 : 1;
-    int available = (int)right.col - left_col - 1;
+    POS left = {begin.row, cols > 2 ? 2u : 1u};
+    int available = (int)right.col - (int)left.col - 1;
     if (available > 0) {
-        POS left = {begin.row, (unsigned int)left_col};
-        n = mov_cur(left, command, 0, sizeof(command));
-        write(STDOUT_FILENO, command, n);
-        const char *marker = b->modified ? " [+]" : "";
-        int marker_width = (int)strlen(marker);
-        if (marker_width > available) marker_width = 0;
         const char *filename = b->filename && b->filename[0] ? b->filename : "[No Name]";
-        state_text(filename, available - marker_width);
-        if (marker_width) write(STDOUT_FILENO, marker, marker_width);
+        int marker = b->modified && available >= 4 ? 4 : 0;
+        int used = 0;
+        n = fill_text_clipped(left, filename, available - marker, command, n, cap, &used);
+        left.col += used;
+        if (marker) n = fill_text(left, " [+]", marker, command, n, cap);
     }
-    write(STDOUT_FILENO, "\033[0m", 4);
-
-    // 状态栏绘制不能改变用户的编辑位置。
-    POS cursor = b->position;
-    cursor.row += b->actual_cur_pos.row - b->top;
-    cursor.col += b->actual_cur_pos.col - b->left_col;
-    n = mov_cur(cursor, command, 0, sizeof(command));
+    n = reset_color(command, n, cap);
+    POS cursor = buffer_cursor_position(b);
+    n = mov_cur(cursor, command, n, cap);
     write(STDOUT_FILENO, command, n);
+    free(command);
 }

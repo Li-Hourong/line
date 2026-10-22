@@ -22,7 +22,10 @@ int mov_cur(POS p, char* buf, int n , size_t cap);
 int set_cur_color(Color c, char* buf, int n, size_t cap);
 int set_cur_pattern(int pattern, char* buf, int n, size_t cap);
 void reset_cursor();
-int fill_text(POS start, char* text, int text_len, char* buf, int n, size_t cap);
+int fill_text(POS start, const char* text, int text_len, char* buf, int n, size_t cap);
+// columns 为最大显示列数；columns_used 可为 NULL，返回实际使用的列数。
+int fill_text_clipped(POS start, const char *text, int columns, char *buf,
+                      int n, size_t cap, int *columns_used);
 int fill_bar(POS start, POS end, char *buf, int n, size_t cap);
 int fill_line(POS start, POS end, char *buf, int n, size_t cap);
 void enter_alt_screen();

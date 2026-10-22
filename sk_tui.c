@@ -1,8 +1,11 @@
+#define _XOPEN_SOURCE 700
 #include <unistd.h>
 #include <sys/ioctl.h>
 #include "sk_tui.h"
 #include <unistd.h>
 #include <stdio.h>
+#include <string.h>
+#include <wchar.h>
 
 
 int get_terminal_width() {
@@ -91,21 +94,21 @@ int reset_color(char *buf, int n, size_t cap) {
 
 int fill_bar(POS start, POS end, char *buf, int n, size_t cap) {
     if (n < 0 || (size_t)n >= cap) return n;
-    if(start.row == end.row) {
-        n = mov_cur(start, buf, n, cap);
-        for (int i = 0; i < (end.col - start.col) && n < (cap - 64); i++)
+    if (start.row != end.row && start.col != end.col) return n;
+    n = mov_cur(start, buf, n, cap);
+    if (n < 0 || (size_t)n >= cap) return n;
+    if (start.row == end.row) {
+        for (unsigned int col = start.col; col < end.col && cap - (size_t)n > 5; col++)
             buf[n++] = ' ';
-        n = reset_color(buf, n, cap);
-    } else if(start.col == end.col) {
-        n = mov_cur(start, buf, n, cap);
-        for (int i = 0; i < (end.row - start.row) && n < (cap - 64); i++)
-        {
-            buf[n] = ' ';
-            start.row++;
-            n = mov_cur(start, buf, n, cap);
+    } else {
+        for (unsigned int row = start.row; row < end.row; row++) {
+            POS position = {row, start.col};
+            n = mov_cur(position, buf, n, cap);
+            if (n < 0 || (size_t)n >= cap || cap - (size_t)n <= 5) break;
+            buf[n++] = ' ';
         }
     }
-    return n;
+    return reset_color(buf, n, cap);
 }
 
 int fill_line(POS start, POS end, char *buf, int n, size_t cap) {
@@ -134,11 +137,48 @@ int fill_line(POS start, POS end, char *buf, int n, size_t cap) {
     return n;
 }
 
-int fill_text(POS start, char* text, int text_len, char* buf, int n, size_t cap) {
+int fill_text(POS start, const char* text, int text_len, char* buf, int n, size_t cap) {
+    if (n < 0 || (size_t)n >= cap || text_len < 0) return n;
+    n = mov_cur(start, buf, n, cap);
+    if (n < 0 || (size_t)n >= cap) return n;
+    size_t count = (size_t)text_len;
+    if (count > cap - (size_t)n) count = cap - (size_t)n;
+    memcpy(buf + n, text, count);
+    return n + (int)count;
+}
+
+// 按终端列宽裁剪文字，避免截断 UTF-8 字符，并替换不可显示的控制字符。
+int fill_text_clipped(POS start, const char *text, int columns, char *buf,
+                      int n, size_t cap, int *columns_used) {
+    if (columns_used) *columns_used = 0;
     if (n < 0 || (size_t)n >= cap) return n;
     n = mov_cur(start, buf, n, cap);
-    for(int i = 0;i<text_len;i++) {
-        buf[n+i] = text[i];
+    if (n < 0 || (size_t)n >= cap) return n;
+    mbstate_t state = {0};
+    size_t remaining = strlen(text);
+    int used = 0;
+    while (remaining && used < columns) {
+        wchar_t ch;
+        size_t count = mbrtowc(&ch, text, remaining, &state);
+        int width;
+        if (count == (size_t)-1 || count == (size_t)-2) {
+            memset(&state, 0, sizeof(state));
+            count = 1;
+            width = -1;
+        } else {
+            if (count == 0) break;
+            width = wcwidth(ch);
+        }
+        const char *bytes = width < 0 ? "?" : text;
+        size_t bytes_count = width < 0 ? 1 : count;
+        if (width < 0) width = 1;
+        if (width > columns - used || bytes_count > cap - (size_t)n) break;
+        memcpy(buf + n, bytes, bytes_count);
+        n += (int)bytes_count;
+        used += width;
+        text += count;
+        remaining -= count;
     }
-    return n + text_len;
+    if (columns_used) *columns_used = used;
+    return n;
 }

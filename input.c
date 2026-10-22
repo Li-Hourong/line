@@ -216,9 +216,7 @@ void handle_key(Key k, Buffer* buffer) {
     if (edited || old_top != buffer->top || old_left != buffer->left_col)
         render_buffer(buffer);
 
-    POS position = buffer->position;
-    position.col += buffer->actual_cur_pos.col - buffer->left_col;
-    position.row += buffer->actual_cur_pos.row - buffer->top;
+    POS position = buffer_cursor_position(buffer);
     char output[64];
     int n = mov_cur(position, output, 0, sizeof(output));
     if (n > 0 && (size_t)n < sizeof(output))

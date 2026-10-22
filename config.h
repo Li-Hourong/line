@@ -14,13 +14,13 @@ typedef struct config {
 
 // 编译期配置：修改后重新编译生效。
 static const Cursor cursor_config = {
-    .cursor_color = {0xBC, 0xFF, 0x55},
-    .line_color = {0x45, 0x77, 0x22},
+    .cursor_color = {0xA0, 0xDD, 0x33},
+    .line_color = {0x33, 0x66, 0x12},
     .pattern = 1
 };
 
 static const Config config = {
-    .state_bar_bg = {0xBC, 0xFF, 0x55},
+    .state_bar_bg = {0xA0, 0xDD, 0x33},
     .state_bar_txt = {0, 0, 0},
     .fold_line = 0,  // 预留，尚未接入
     .line_no = 0,    // 预留，尚未接入

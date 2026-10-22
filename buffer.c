@@ -353,13 +353,17 @@ void render_buffer(Buffer* b) {
 
     // 逐行输出，避免长文件填满原来的固定大小整屏缓冲区。
     for (int i = 0; i < rows; i++) {
+        size_t row = (size_t)b->top + i;
         POS position = {b->position.row + i, b->position.col};
-        char command[64];
+        char command[128];
         int n = mov_cur(position, command, 0, sizeof(command));
+        if (row == (size_t)b->actual_cur_pos.row) {
+            n = set_bg(command, n, sizeof(command), config.cursor_config.line_color);
+        }
+        
         write(STDOUT_FILENO, command, n);
         write(STDOUT_FILENO, "\033[K", 3);
-
-        size_t row = (size_t)b->top + i;
+        
         size_t length = get_line_length(b, row);
         size_t left = (size_t)b->left_col;
         size_t right = left + (size_t)cols;
@@ -397,6 +401,7 @@ void render_buffer(Buffer* b) {
             j += ch.bytes;
         }
         if (used) write(STDOUT_FILENO, text, used);
+        write(STDOUT_FILENO, "\033[0m", 4);
     }
 
 }

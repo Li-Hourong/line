@@ -164,6 +164,7 @@ static int edit_text(Key key, Buffer *b) {
 void handle_key(Key k, Buffer* buffer) {
     if (buffer == NULL || k == KEY_NONE) return;
 
+    int old_row = buffer->actual_cur_pos.row;
     int edited = 0;
     switch (k) {
         case KEY_SAVE:
@@ -213,7 +214,8 @@ void handle_key(Key k, Buffer* buffer) {
     int old_top = buffer->top;
     int old_left = buffer->left_col;
     ensure_cursor_visible(buffer);
-    if (edited || old_top != buffer->top || old_left != buffer->left_col)
+    if (edited || old_row != buffer->actual_cur_pos.row ||
+        old_top != buffer->top || old_left != buffer->left_col)
         render_buffer(buffer);
 
     POS position = buffer_cursor_position(buffer);

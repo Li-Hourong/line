@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 #include "sk_tui.h"
+#include "gap_buffer.h"
 
 typedef struct  {
     float height, width;
@@ -15,8 +16,8 @@ typedef struct {
 
 typedef struct Buffer {
     char* filename;
-    char* data;
-    size_t length;
+    GapBuffer data;
+    size_t length; // 与 line_offsets 一起更新的逻辑文本长度
     size_t line_count;
     size_t* line_offsets; // 数组下标和文件字节偏移仍从 0 开始
 
@@ -33,6 +34,8 @@ typedef struct Buffer {
 void buffer_init(Buffer* buffer);
 void buffer_free(Buffer* buffer);
 int buffer_open(Buffer* buffer, const char *filename);
+// 直接编辑 data 后调用；重建逻辑行索引并同步 length，失败返回 -1。
+int buffer_reindex(Buffer *buffer);
 void buffer_resize(Buffer* buffer, Size s);
 void render_buffer(Buffer *b);
 // row 从 0 开始；返回不含换行符的字节数，空行或无效行返回 0。

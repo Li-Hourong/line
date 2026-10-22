@@ -21,7 +21,7 @@ static char* copy_string(const char* s) {
 
 void buffer_init(Buffer* buffer) {
     buffer->filename = NULL;
-    buffer->data = NULL;
+    gap_buffer_init(&buffer->data);
     buffer->line_offsets = NULL;
     buffer->length = 0;
     buffer->cur_pos.row = 0;
@@ -39,100 +39,82 @@ void buffer_init(Buffer* buffer) {
 
 void buffer_free(Buffer *buffer) {
     free(buffer->filename);
-    free(buffer->data);
+    gap_buffer_free(&buffer->data);
     free(buffer->line_offsets);
     buffer_init(buffer);
 }
 
+int buffer_reindex(Buffer *buffer) {
+    size_t length = gap_buffer_length(&buffer->data);
+    size_t newline_count = 0;
+    for (size_t i = 0; i < length; i++) {
+        if (gap_buffer_get(&buffer->data, i) == '\n') newline_count++;
+    }
+    if (newline_count >= SIZE_MAX / sizeof(size_t)) return -1;
+    size_t *offsets = malloc((newline_count + 1) * sizeof(*offsets));
+    if (offsets == NULL) return -1;
+    offsets[0] = 0;
+    size_t line = 1;
+    for (size_t i = 0; i < length; i++) {
+        if (gap_buffer_get(&buffer->data, i) == '\n') offsets[line++] = i + 1;
+    }
+    // 末尾换行后仍有一个可编辑的空行；空文档继续由光标逻辑视作 (0, 0)。
+    size_t count = length ? newline_count + 1 : 0;
+    free(buffer->line_offsets);
+    buffer->line_offsets = offsets;
+    buffer->line_count = count;
+    buffer->length = length;
+    return 0;
+}
+
 int buffer_open(Buffer* buffer, const char* filename) {
     FILE *fp = fopen(filename, "rb");
-    if (fp == NULL) {
-        return -1;
-    }
-
+    if (fp == NULL) return -1;
     if (fseek(fp, 0, SEEK_END) != 0) {
         fclose(fp);
         return -1;
     }
-
     long file_size = ftell(fp);
-    if (file_size < 0) {
+    if (file_size < 0 || (uintmax_t)file_size > SIZE_MAX - 1 ||
+        fseek(fp, 0, SEEK_SET) != 0) {
         fclose(fp);
         return -1;
     }
-
-    if (fseek(fp, 0, SEEK_SET) != 0) {
-        fclose(fp);
-        return -1;
-    }
-
     char *data = malloc((size_t)file_size + 1);
     if (data == NULL) {
         fclose(fp);
         return -1;
     }
-
     size_t bytes_read = fread(data, 1, (size_t)file_size, fp);
-    if (bytes_read != (size_t)file_size) {
-        free(data);
-        fclose(fp);
-        return -1;
-    }
-
-    data[bytes_read] = '\0';
+    int read_error = ferror(fp);
     fclose(fp);
-
-    char* filename_copy = copy_string(filename);
-    if (filename_copy == NULL) {
+    if (read_error || bytes_read != (size_t)file_size) {
         free(data);
         return -1;
     }
 
-    // 先统计换行数，再分配起始偏移和末尾哨兵需要的空间。
-    size_t newline_count = 0;
-    for (size_t i = 0; i < bytes_read; i++) {
-        if (data[i] == '\n') newline_count++;
-    }
-    if (newline_count >= SIZE_MAX / sizeof(size_t)) {
-        free(filename_copy);
-        free(data);
+    // 新文件完整准备好后再替换，打开失败时保留原来的缓冲区。
+    Buffer loaded;
+    buffer_init(&loaded);
+    int result = gap_buffer_insert(&loaded.data, 0, data, bytes_read);
+    free(data);
+    loaded.filename = copy_string(filename);
+    if (result != 0 || loaded.filename == NULL || buffer_reindex(&loaded) != 0) {
+        buffer_free(&loaded);
         return -1;
     }
-    size_t *line_offsets = malloc((newline_count + 1) * sizeof(*line_offsets));
-    if (line_offsets == NULL) {
-        free(filename_copy);
-        free(data);
-        return -1;
-    }
-    line_offsets[0] = 0;
-    size_t line = 1;
-    for (size_t i = 0; i < bytes_read; i++) {
-        if (data[i] == '\n') {
-            line_offsets[line++] = i + 1;
-        }
-    }
-
     free(buffer->filename);
-    free(buffer->data);
+    gap_buffer_free(&buffer->data);
     free(buffer->line_offsets);
-    buffer->filename = filename_copy;
-    buffer->data = data;
-    buffer->length = bytes_read;
-    buffer->line_offsets = line_offsets;
-    buffer->line_count = newline_count;
-
-    // 最后一行没有 '\n' 结尾时，也要算一行
-    if (bytes_read > 0 && data[bytes_read - 1] != '\n') {
-        buffer->line_count++;
-    }
-
-    // 重置视口和光标
+    buffer->filename = loaded.filename;
+    buffer->data = loaded.data;
+    buffer->length = loaded.length;
+    buffer->line_offsets = loaded.line_offsets;
+    buffer->line_count = loaded.line_count;
     buffer->top = 0;
     buffer->left_col = 0;
-    buffer->cur_pos.row = 0;
-    buffer->cur_pos.col = 0;
-    buffer->actual_cur_pos.row = 0;
-    buffer->actual_cur_pos.col = 0;
+    buffer->cur_pos = (Offset){0, 0};
+    buffer->actual_cur_pos = (Offset){0, 0};
     return 0;
 }
 
@@ -141,9 +123,9 @@ size_t get_line_length(const Buffer* b, size_t row) {
     if (row >= b->line_count) return 0;
     size_t start = b->line_offsets[row];
     size_t end = row + 1 < b->line_count ? b->line_offsets[row + 1] : b->length;
-    if (end > start && b->data[end - 1] == '\n') {
+    if (end > start && gap_buffer_get(&b->data, end - 1) == '\n') {
         end--;
-        if (end > start && b->data[end - 1] == '\r') end--;
+        if (end > start && gap_buffer_get(&b->data, end - 1) == '\r') end--;
     }
     return end - start;
 }
@@ -191,7 +173,16 @@ void render_buffer(Buffer* b) {
         if (length > column_offset) {
             size_t visible = length - column_offset;
             if (visible > (size_t)cols) visible = (size_t)cols;
-            write(STDOUT_FILENO, b->data + b->line_offsets[row] + column_offset, visible);
+            size_t offset = b->line_offsets[row] + column_offset;
+            char text[256];
+            while (visible) {
+                size_t count = visible > sizeof(text) ? sizeof(text) : visible;
+                count = gap_buffer_read(&b->data, offset, text, count);
+                if (count == 0) break;
+                write(STDOUT_FILENO, text, count);
+                offset += count;
+                visible -= count;
+            }
         }
     }
 

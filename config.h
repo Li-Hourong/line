@@ -8,6 +8,7 @@ typedef struct config {
     Color state_bar_txt;
     int fold_line;
     int line_no;
+    int tab_space; // Tab 固定插入的空格数；小于等于 0 时不插入
     Cursor cursor_config;
 } Config;
 
@@ -23,6 +24,7 @@ static const Config config = {
     .state_bar_txt = {0, 0, 0},
     .fold_line = 0,  // 预留，尚未接入
     .line_no = 0,    // 预留，尚未接入
+    .tab_space = 4,
     .cursor_config = cursor_config
 };
 

@@ -1,6 +1,9 @@
 #include "input.h"
 #include "buffer.h"
 #include "sk_tui.h"
+#include "config.h"
+#include <stdlib.h>
+#include <string.h>
 #include <poll.h>
 #include <unistd.h>
 #include <limits.h>
@@ -11,6 +14,7 @@
 Key get_key(void) {
     enum { INITIAL, ESCAPE, CSI, SS3, IGNORE_CSI };
     static int state = INITIAL;
+    static int csi_code = 0;
 
     // 限制单次消费量，避免持续的无效输入占住主循环。
     for (int i = 0; i < 32; i++) {
@@ -36,10 +40,16 @@ Key get_key(void) {
             state = ESCAPE;
             continue;
         }
-        if (state == INITIAL) return KEY_NONE;
+        if (state == INITIAL) {
+            if (ch == '\t') return KEY_TAB;
+            if (ch == '\r' || ch == '\n') return KEY_ENTER;
+            if (ch == 127 || ch == '\b') return KEY_BACKSPACE;
+            if (ch >= 32) return (Key)ch;
+            return KEY_NONE;
+        }
 
         if (state == ESCAPE) {
-            if (ch == '[') state = CSI;
+            if (ch == '[') { state = CSI; csi_code = 0; }
             else if (ch == 'O') state = SS3;
             else {
                 state = INITIAL;
@@ -48,7 +58,12 @@ Key get_key(void) {
             continue;
         }
 
-        // 带参数的 CSI（例如功能键或修饰方向键）暂不支持，消费至结束字节。
+        // 支持 CSI 3~（Delete）、1~/7~（Home）、4~/8~（End）。
+        if (state == CSI && ch >= '0' && ch <= '9') {
+            if (csi_code > 99) state = IGNORE_CSI;
+            else csi_code = csi_code * 10 + ch - '0';
+            continue;
+        }
         if ((state == CSI || state == IGNORE_CSI) && ch >= 0x20 && ch <= 0x3f) {
             state = IGNORE_CSI;
             continue;
@@ -56,6 +71,15 @@ Key get_key(void) {
         int previous_state = state;
         state = INITIAL;
         if (previous_state == IGNORE_CSI) return KEY_NONE;
+        if (previous_state == CSI && csi_code != 0) {
+            if (ch != '~') return KEY_NONE;
+            switch (csi_code) {
+                case 1: case 7: return KEY_HOME;
+                case 3: return KEY_DELETE;
+                case 4: case 8: return KEY_END;
+                default: return KEY_NONE;
+            }
+        }
 
         switch (ch) {
             case 'A': return KEY_UP;
@@ -70,9 +94,76 @@ Key get_key(void) {
     return KEY_NONE;
 }
 
+// 根据逻辑字节偏移更新光标；编辑后不保留旧的目标列。
+static void cursor_at_offset(Buffer *b, size_t position) {
+    size_t row = 0;
+    while (row + 1 < b->line_count && b->line_offsets[row + 1] <= position) row++;
+    size_t col = b->line_count ? position - b->line_offsets[row] : 0;
+    b->cur_pos.row = row > INT_MAX ? INT_MAX : (int)row;
+    b->cur_pos.col = col > INT_MAX ? INT_MAX : (int)col;
+    b->actual_cur_pos = b->cur_pos;
+}
+
+// 返回 1 表示文本已修改，0 表示边界处无操作，-1 表示失败。
+static int edit_text(Key key, Buffer *b) {
+    size_t position = b->line_count
+        ? b->line_offsets[b->actual_cur_pos.row] + b->actual_cur_pos.col : 0;
+    size_t count = 0;
+    int inserting = key != KEY_BACKSPACE && key != KEY_DELETE;
+    char bytes[2];
+    if (inserting) {
+        if (key == KEY_TAB) {
+            if (config.tab_space <= 0) return 0;
+            count = (size_t)config.tab_space;
+            if (count > (size_t)(INT_MAX - b->actual_cur_pos.col)) return -1;
+            char *spaces = malloc(count);
+            if (spaces == NULL) return -1;
+            memset(spaces, ' ', count);
+            int result = gap_buffer_insert(&b->data, position, spaces, count);
+            free(spaces);
+            if (result != 0) return -1;
+        } else {
+            bytes[0] = key == KEY_ENTER ? '\n' : (char)key;
+            count = 1;
+            if (gap_buffer_insert(&b->data, position, bytes, count) != 0) return -1;
+        }
+    } else {
+        if (key == KEY_BACKSPACE) {
+            if (position == 0) return 0;
+            count = 1;
+            // 行首退格时完整删除上一行的 LF 或 CRLF。
+            if (b->actual_cur_pos.col == 0 && b->actual_cur_pos.row > 0) {
+                size_t row = (size_t)b->actual_cur_pos.row - 1;
+                size_t end = b->line_offsets[row] + get_line_length(b, row);
+                count = position - end;
+            }
+            position -= count;
+        } else {
+            if (position == b->length) return 0;
+            count = 1;
+            if (gap_buffer_get(&b->data, position) == '\r' &&
+                position + 1 < b->length && gap_buffer_get(&b->data, position + 1) == '\n')
+                count = 2;
+        }
+        if (count > sizeof(bytes)) return -1;
+        gap_buffer_read(&b->data, position, bytes, count);
+        if (gap_buffer_erase(&b->data, position, count) != 0) return -1;
+    }
+
+    if (buffer_reindex(b) != 0) {
+        // 索引分配失败时回滚文本；删除留下的 gap 足以容纳原字节，无需扩容。
+        if (inserting) gap_buffer_erase(&b->data, position, count);
+        else gap_buffer_insert(&b->data, position, bytes, count);
+        return -1;
+    }
+    cursor_at_offset(b, position + (inserting ? count : 0));
+    return 1;
+}
+
 void handle_key(Key k, Buffer* buffer) {
     if (buffer == NULL || k == KEY_NONE) return;
 
+    int edited = 0;
     switch (k) {
         case KEY_UP:
             buffer->cur_pos.row--;
@@ -95,8 +186,21 @@ void handle_key(Key k, Buffer* buffer) {
             buffer->cur_pos.col = length < INT_MAX ? (int)length : INT_MAX;
             break;
         }
+        case KEY_ENTER:
+        case KEY_BACKSPACE:
+        case KEY_DELETE:
+        case KEY_TAB:
+            edited = edit_text(k, buffer);
+            if (edited == 0) return;
+            break;
         default:
-            return;
+            if ((int)k < 32 || (int)k > 255 || (int)k == 127) return;
+            edited = edit_text(k, buffer);
+            break;
+    }
+    if (edited < 0) {
+        write(STDOUT_FILENO, "\a", 1);
+        return;
     }
 
     check_cur(buffer);
@@ -104,7 +208,7 @@ void handle_key(Key k, Buffer* buffer) {
     int old_top = buffer->top;
     int old_left = buffer->left_col;
     ensure_cursor_visible(buffer);
-    if (old_top != buffer->top || old_left != buffer->left_col)
+    if (edited || old_top != buffer->top || old_left != buffer->left_col)
         render_buffer(buffer);
 
     POS position = buffer->position;

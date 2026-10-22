@@ -1,4 +1,5 @@
 build/
+tests/
 sketch-tui/
 line
 line-debug

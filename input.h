@@ -13,7 +13,8 @@ typedef enum Key {
     KEY_ENTER,
     KEY_BACKSPACE,
     KEY_DELETE,
-    KEY_TAB
+    KEY_TAB,
+    KEY_SAVE
 } Key;
 
 // 普通输入返回字节值；特殊键返回对应枚举。无输入或中断返回 KEY_NONE。

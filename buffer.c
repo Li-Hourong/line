@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 #include "buffer.h"
 #include "config.h"
 #include "sk_tui.h"
@@ -7,6 +8,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/stat.h>
 
 static char* copy_string(const char* s) {
     size_t len = strlen(s);
@@ -35,6 +39,7 @@ void buffer_init(Buffer* buffer) {
     buffer->size.width = 1.0;
     buffer->position.row = 1;
     buffer->position.col = 1;
+    buffer->modified = 0;
 }
 
 void buffer_free(Buffer *buffer) {
@@ -118,6 +123,91 @@ int buffer_open(Buffer* buffer, const char* filename) {
     return 0;
 }
 
+int buffer_save(Buffer* buffer) {
+    if (buffer == NULL || buffer->filename == NULL || buffer->filename[0] == '\0') {
+        errno = EINVAL;
+        return -1;
+    }
+    const char *filename = buffer->filename;
+    const char *basename = strrchr(filename, '/');
+    basename = basename ? basename + 1 : filename;
+    if (*basename == '\0') {
+        errno = EINVAL;
+        return -1;
+    }
+    size_t length = strlen(filename);
+    if (length > SIZE_MAX - 2) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+    size_t prefix_length = (size_t)(basename - filename);
+    char *temporary = malloc(length + 2);
+    char *directory = prefix_length ? strndup(filename, prefix_length) : strdup(".");
+    if (temporary == NULL || directory == NULL) {
+        free(temporary);
+        free(directory);
+        return -1;
+    }
+    memcpy(temporary, filename, prefix_length);
+    temporary[prefix_length] = '~';
+    memcpy(temporary + prefix_length + 1, basename, length - prefix_length + 1);
+
+    int result = -1;
+    int owns_temporary = 0;
+    FILE *fp = NULL;
+    int directory_fd = open(directory, O_RDONLY | O_DIRECTORY);
+    if (directory_fd == -1) goto done;
+
+    struct stat original;
+    int exists = lstat(filename, &original) == 0;
+    if (!exists && errno != ENOENT) goto done;
+    // 不隐式替换符号链接或其他非普通文件。
+    if (exists && !S_ISREG(original.st_mode)) {
+        errno = S_ISLNK(original.st_mode) ? ELOOP : EINVAL;
+        goto done;
+    }
+    int fd = open(temporary, O_WRONLY | O_CREAT | O_EXCL, exists ? 0600 : 0666);
+    if (fd == -1) goto done;
+    owns_temporary = 1;
+    fp = fdopen(fd, "wb");
+    if (fp == NULL) {
+        int error = errno;
+        close(fd);
+        errno = error;
+        goto done;
+    }
+
+    const GapBuffer *data = &buffer->data;
+    size_t prefix = data->gap_start;
+    size_t suffix = data->capacity - data->gap_end;
+    if (prefix && fwrite(data->data, 1, prefix, fp) != prefix) goto done;
+    if (suffix && fwrite(data->data + data->gap_end, 1, suffix, fp) != suffix) goto done;
+    if (fflush(fp) != 0) goto done;
+    if (exists && fchmod(fd, original.st_mode & 0777) != 0) goto done;
+    if (fsync(fd) != 0) goto done;
+    FILE *closing = fp;
+    fp = NULL;
+    if (fclose(closing) != 0) goto done;
+    if (rename(temporary, filename) != 0) goto done;
+    owns_temporary = 0;
+    // 同步目录项，使替换操作也具有断电持久性。
+    if (fsync(directory_fd) != 0) goto done;
+
+    buffer->modified = 0;
+    result = 0;
+
+done: {
+        int error = errno;
+        if (fp != NULL) fclose(fp);
+        if (owns_temporary) unlink(temporary);
+        if (directory_fd != -1) close(directory_fd);
+        free(directory);
+        free(temporary);
+        errno = error;
+    }
+    return result;
+}
+
 // 行长度不包括 LF 或 CRLF，光标可以停在最后一个字符之后。
 size_t get_line_length(const Buffer* b, size_t row) {
     if (row >= b->line_count) return 0;
@@ -186,20 +276,4 @@ void render_buffer(Buffer* b) {
         }
     }
 
-    POS start = {b->position.row + rows, b->position.col};
-    if (start.row <= (unsigned int)get_terminal_height()) {
-        char command[128];
-        int n = mov_cur(start, command, 0, sizeof(command));
-        n = set_bg(command, n, sizeof(command), config.state_bar_bg);
-        n = set_fg(command, n, sizeof(command), config.state_bar_txt);
-        write(STDOUT_FILENO, command, n);
-        char spaces[256];
-        memset(spaces, ' ', sizeof(spaces));
-        for (int remaining = cols; remaining > 0;) {
-            int count = remaining > (int)sizeof(spaces) ? (int)sizeof(spaces) : remaining;
-            write(STDOUT_FILENO, spaces, count);
-            remaining -= count;
-        }
-        write(STDOUT_FILENO, "\033[0m", 4);
-    }
 }

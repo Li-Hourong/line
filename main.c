@@ -11,7 +11,8 @@
 #include <signal.h>
 #include <string.h>
 #include <errno.h>
-
+#include <locale.h>
+    
 #define ENTER_ALT_SCREEN "\033[?1049h\033[2J\033[3J\033[H"
 #define LEAVE_ALT_SCREEN "\033[?1049l"
 
@@ -82,6 +83,7 @@ void refresh(Screen* s) {
 
 
 int main(int argc, char **argv) {
+    setlocale(LC_CTYPE, "");
     Screen screen;
     screen_init(&screen);
 
@@ -140,8 +142,10 @@ int main(int argc, char **argv) {
             refresh(&screen);
         }
         Key k = get_key();
-        if (!need_exit)
+        if (!need_exit && k != KEY_NONE) {
             handle_key(k, screen.buf_list[screen.focus]);
+            render_state(&screen);
+        }
     }
 
     cleanup_exit(EXIT_SUCCESS, &screen);

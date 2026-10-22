@@ -41,6 +41,7 @@ Key get_key(void) {
             continue;
         }
         if (state == INITIAL) {
+            if (ch == 0x13) return KEY_SAVE; // Ctrl+S
             if (ch == '\t') return KEY_TAB;
             if (ch == '\r' || ch == '\n') return KEY_ENTER;
             if (ch == 127 || ch == '\b') return KEY_BACKSPACE;
@@ -165,6 +166,9 @@ void handle_key(Key k, Buffer* buffer) {
 
     int edited = 0;
     switch (k) {
+        case KEY_SAVE:
+            if (buffer_save(buffer) != 0) write(STDOUT_FILENO, "\a", 1);
+            return;
         case KEY_UP:
             buffer->cur_pos.row--;
         break;
@@ -202,6 +206,7 @@ void handle_key(Key k, Buffer* buffer) {
         write(STDOUT_FILENO, "\a", 1);
         return;
     }
+    if (edited > 0) buffer->modified = 1;
 
     check_cur(buffer);
 

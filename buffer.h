@@ -29,11 +29,15 @@ typedef struct Buffer {
     POS position;  // 缓冲区在终端上的起点，从 (1, 1) 开始
     Size size;
 
+    int modified;
 } Buffer;
 
 void buffer_init(Buffer* buffer);
 void buffer_free(Buffer* buffer);
 int buffer_open(Buffer* buffer, const char *filename);
+// 通过同目录 ~文件名临时文件原子替换；成功返回 0 并清零 modified。
+// 失败返回 -1 并保留标志。临时文件已存在或 filename 是符号链接时拒绝保存。
+int buffer_save(Buffer* buffer);
 // 直接编辑 data 后调用；重建逻辑行索引并同步 length，失败返回 -1。
 int buffer_reindex(Buffer *buffer);
 void buffer_resize(Buffer* buffer, Size s);

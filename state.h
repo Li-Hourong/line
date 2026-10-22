@@ -2,6 +2,7 @@
 #define __STATE__
 #include "sk_tui.h"
 
+
 typedef struct State {
     
     POS cur_pos;

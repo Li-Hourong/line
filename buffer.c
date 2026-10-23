@@ -351,6 +351,12 @@ void render_buffer(Buffer* b) {
     viewport_size(b, &rows, &cols);
     ensure_cursor_visible(b);
 
+    char command[128];
+    int n = set_bg(command, 0, sizeof(command), config.global_bg);
+    n = set_fg(command, n, sizeof(command), config.global_fg);
+    write(STDOUT_FILENO, command, n);
+    
+
     // 逐行输出，避免长文件填满原来的固定大小整屏缓冲区。
     for (int i = 0; i < rows; i++) {
         size_t row = (size_t)b->top + i;
@@ -401,7 +407,10 @@ void render_buffer(Buffer* b) {
             j += ch.bytes;
         }
         if (used) write(STDOUT_FILENO, text, used);
-        write(STDOUT_FILENO, "\033[0m", 4);
+        char c[128];
+        n = set_bg(command, 0, sizeof(command), config.global_bg);
+        n = set_fg(command, n, sizeof(command), config.global_fg);
+        write(STDOUT_FILENO, command, n);
     }
 
 }

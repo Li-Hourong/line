@@ -108,7 +108,7 @@ int fill_bar(POS start, POS end, char *buf, int n, size_t cap) {
             buf[n++] = ' ';
         }
     }
-    return reset_color(buf, n, cap);
+    return n;
 }
 
 int fill_line(POS start, POS end, char *buf, int n, size_t cap) {
@@ -121,7 +121,7 @@ int fill_line(POS start, POS end, char *buf, int n, size_t cap) {
             buf[n+2] = '\x80';
             n += 3;
         }
-        n = reset_color(buf, n, cap);
+        //n = reset_color(buf, n, cap);
     } else if(start.col == end.col) {
         n = mov_cur(start, buf, n, cap);
         for (int i = 0; i < (end.row - start.row) && n < (cap - 64); i++)

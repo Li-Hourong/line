@@ -9,7 +9,6 @@
 #include <termios.h>
 #include <sys/ioctl.h>
 #include <signal.h>
-#include <string.h>
 #include <errno.h>
 #include <locale.h>
     

@@ -59,19 +59,20 @@ void render_state(Screen* s) {
     POS end = {begin.row, (unsigned int)cols + 1}; // fill_bar 的终点不包含在内
     int n = set_bg(command, 0, cap, config.state_bar_bg);
     n = fill_bar(begin, end, command, n, cap);
-    n = set_bg(command, n, cap, config.state_bar_bg); // fill_bar 会恢复颜色
+    //n = set_bg(command, n, cap, config.state_bar_bg);
     n = set_fg(command, n, cap, config.state_bar_txt);
 
     char location[64];
-    int length = snprintf(location, sizeof(location), "%lld:%lld",
+    int length = snprintf(location, sizeof(location), "%lld/%lld:%lld",
         (long long)b->actual_cur_pos.row + 1,
+        (long long)b->line_count,
         (long long)get_display_col(b, b->actual_cur_pos.row, b->actual_cur_pos.col) + 1);
-    int right_edge = cols > 1 ? cols - 1 : cols;
+    int right_edge = cols > 4 ? cols - 4 : cols;
     int visible = length < right_edge ? length : right_edge;
     POS right = {begin.row, (unsigned int)(right_edge - visible + 1)};
     n = fill_text(right, location + length - visible, visible, command, n, cap);
 
-    POS left = {begin.row, cols > 2 ? 2u : 1u};
+    POS left = {begin.row, cols > 4 ? 5u : 1u};
     int available = (int)right.col - (int)left.col - 1;
     if (available > 0) {
         const char *filename = b->filename && b->filename[0] ? b->filename : "[No Name]";

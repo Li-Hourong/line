@@ -56,9 +56,9 @@ void render_state(Screen* s) {
     char *command = malloc(cap);
     if (command == NULL) return;
     POS begin = {(unsigned int)height - 1, 1};
-    POS end = {begin.row, (unsigned int)cols + 1}; // fill_bar 的终点不包含在内
+    POS end = {begin.row, (unsigned int)cols + 1}; // render_bar 的终点不包含在内
     int n = set_bg(command, 0, cap, config.state_bar_bg);
-    n = fill_bar(begin, end, command, n, cap);
+    n = render_bar(begin, end, command, n, cap);
     //n = set_bg(command, n, cap, config.state_bar_bg);
     n = set_fg(command, n, cap, config.state_bar_txt);
 
@@ -70,7 +70,7 @@ void render_state(Screen* s) {
     int right_edge = cols > 4 ? cols - 4 : cols;
     int visible = length < right_edge ? length : right_edge;
     POS right = {begin.row, (unsigned int)(right_edge - visible + 1)};
-    n = fill_text(right, location + length - visible, visible, command, n, cap);
+    n = render_text(right, location + length - visible, visible, command, n, cap);
 
     POS left = {begin.row, cols > 4 ? 5u : 1u};
     int available = (int)right.col - (int)left.col - 1;
@@ -78,9 +78,9 @@ void render_state(Screen* s) {
         const char *filename = b->filename && b->filename[0] ? b->filename : "[No Name]";
         int marker = b->modified && available >= 4 ? 4 : 0;
         int used = 0;
-        n = fill_text_clipped(left, filename, available - marker, command, n, cap, &used);
+        n = render_text_clipped(left, filename, available - marker, command, n, cap, &used);
         left.col += used;
-        if (marker) n = fill_text(left, " [+]", marker, command, n, cap);
+        if (marker) n = render_text(left, " [+]", marker, command, n, cap);
     }
     n = reset_color(command, n, cap);
     POS cursor = buffer_cursor_position(b);

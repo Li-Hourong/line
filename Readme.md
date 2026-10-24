@@ -2,6 +2,47 @@
 sk_tui.c
 sk_tui.h
 
+## 字素、横竖线和矩形
+
+`Grapheme` 是不拥有内存的 UTF-8 视图：`bytes` 指向完整字素，
+`byte_length` 是字节数，`width` 是按当前显示策略计算的列数。
+数据不必以 NUL 结束，调用方须保证生命周期、字素边界及列宽正确。
+`BORDER_SINGLE` 提供 `┌─┐│└─┘` 单线边框。
+
+```c
+Rect r = {
+    .position = {3, 5}, // 终端坐标，从 1 开始
+    .width = 30, .height = 8, // 总尺寸包含边框
+    .style = {
+        .borders = BORDER_ALL,
+        .border_glyphs = &BORDER_SINGLE, // NULL 也使用单线预设
+        .background_color = {20, 24, 30},
+        .border_color = {120, 200, 255},
+        .fill_background = true,
+    },
+};
+char command[4096];
+int n = render_rect(command, 0, sizeof(command), r);
+if (n < 0) {
+    perror("render_rect");
+} else {
+    write(STDOUT_FILENO, command, (size_t)n);
+}
+```
+
+- `.borders = BORDER_NONE` 关闭边框；`BORDER_TOP | BORDER_BOTTOM` 只绘制上下边。
+  边框由 `style.borders` 唯一控制；原来的 `Rect.border` 已移除。
+- 仅在相邻两条边都启用时画对应拐角。有边框时总尺寸至少为 2×2，
+  边框字素须占 1 列；无边框时支持 1×1。零宽或零高不输出。
+- `fill_background = true` 会铺满整个矩形，再覆盖边框；为 false 时不覆盖内部。
+  绘制完成后恢复默认颜色，不恢复调用前的光标位置。
+- `render_horizontal(start, columns, buf, n, cap, glyph)` 按列数重复字素，
+  末尾空间不足以容纳完整字素时留空；`render_vertical(start, rows, buf, n, cap, glyph)`
+  每行在同一列输出一次。它们不自动修改颜色。
+- 这三个函数只向 `buf` 追加命令，不直接写终端，也不添加 NUL。
+  成功返回新的总字节数；参数错误或容量不足时返回 `-1`、设置 `errno`，
+  并保持缓冲区内容不变。输出前务必检查返回值。
+
 # MAIN
 Open file(optional)
 Register SIGINT handler(when receiving SIGINT, jump to cleanup_exit)
@@ -17,6 +58,41 @@ cleanup_exit:
     release resource
 
 # SCREEN FRAME BUFFER
+
+# 浮动视口实验（独立运行）
+
+```sh
+bash build_viewport.sh
+./build/viewport-demo
+```
+
+启动后没有视口。按 **Ctrl+N** 在可用区域中央创建一个占约一半宽高的窗口，
+自动聚焦、置顶并进入布局模式。窗口可以重叠，顶层窗口完整遮住底层内容。
+亮色边框和编号后的 `*` 表示焦点；底部显示当前模式。
+
+| 布局模式按键 | 操作 |
+| --- | --- |
+| ↑ / ↓ | 上边界向上扩展 / 向下收缩 |
+| Shift+↑ / Shift+↓ | 下边界向上收缩 / 向下扩展 |
+| ← / → | 左边界向左扩展 / 向右收缩 |
+| Shift+← / Shift+→ | 右边界向左收缩 / 向右扩展 |
+| Tab / Shift+Tab | 按创建顺序向前 / 向后切换焦点，并将选中窗口置顶 |
+| Enter | 进入内容模式（当前仅占位，不加载文件或运行终端） |
+| F2 | 切换布局 / 内容模式；无视口时保持布局模式 |
+| R | 清空所有视口，回到初始空布局 |
+| Q | 在布局模式退出 |
+
+**Ctrl+N**、**F2**、**Ctrl+Q / Ctrl+C** 在两种模式下均有效。
+内容模式下的方向键和 Tab 不再调整窗口或切换焦点，后续可交给文件或终端内容。
+每次边界调整移动 1 行或 1 列，窗口最小为 10 列、4 行，最多创建 32 个。
+
+每个视口独立保存四条边相对于可用区域的比例，图层顺序与焦点轮换顺序分开保存。
+终端缩放时按比例重新计算整数边界，不更新比例，避免反复缩放产生累计误差。
+遇到最小尺寸限制时临时扩大窗口；再次放大终端后恢复原来的比例。
+窗口太小时暂停绘制，扩大终端后恢复，窗口不会被删除。
+
+`viewport.c/.h` 只管理实验布局，尚未接入主编辑器的 `Buffer`、`Screen`。
+独立入口仅在定义 `VIEWPORT_DEMO` 时编译，现有 `build.sh` 不包含它。
 
 # 文本输入与编辑
 
@@ -180,4 +256,5 @@ if (gap_buffer_insert(&buffer->data, pos, "\n", 1) != 0) {
 1. 字素簇（组合字符、复杂 emoji）的整体移动与删除
 2. 多窗口
 cli
-光标行
+3种意外关闭:
+终端被关闭, ssh连接中断, 直接断电机器关机

@@ -8,6 +8,8 @@ typedef struct config {
     Color state_bar_txt;
     Color global_bg;
     Color global_fg;
+    Color margin_bg;
+    Color margin_fg;
 
     int fold_line;
     int line_no;
@@ -34,6 +36,8 @@ static const Config config = {
     .state_bar_txt = {0x00, 0x00,0x00},
     .global_bg = {0x16, 0x16, 0x16},
     .global_fg = {0xD0, 0xD0, 0xD0},
+    .margin_bg = {0x16, 0x16, 0x16},
+    .margin_fg = {0x70, 0x70, 0x70},
     .fold_line = 0,  // 预留，尚未接入
     .line_no = 0,    // 预留，尚未接入
     .tab_space = 4,

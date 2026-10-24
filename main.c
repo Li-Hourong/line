@@ -80,7 +80,6 @@ void refresh(Screen* s) {
     render_screen(s);
 }
 
-
 int main(int argc, char **argv) {
     setlocale(LC_CTYPE, "");
     Screen screen;

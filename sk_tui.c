@@ -1,14 +1,61 @@
 #define _XOPEN_SOURCE 700
-#include <unistd.h>
-#include <sys/ioctl.h>
 #include "sk_tui.h"
 #include <unistd.h>
+#include <sys/ioctl.h>
 #include <stdio.h>
 #include <string.h>
 #include <wchar.h>
 #include <errno.h>
 #include <limits.h>
+#include <stdarg.h>
 
+// NULL bytes 表示预先测量：任何失败都在修改调用方缓冲区前发现。
+typedef struct {
+    char *bytes;
+    size_t used, capacity;
+    int error;
+} DrawBuffer;
+
+static int valid_output(char *buf, int n, size_t cap) {
+    if (!buf || n < 0 || (size_t)n > cap) { errno = EINVAL; return 0; }
+    if (cap > INT_MAX) { errno = EOVERFLOW; return 0; }
+    return 1;
+}
+
+static void draw_append(DrawBuffer *out, const char *bytes, size_t length) {
+    if (out->error) return;
+    if (length > out->capacity - out->used) { out->error = ENOSPC; return; }
+    if (out->bytes && length) memcpy(out->bytes + out->used, bytes, length);
+    out->used += length;
+}
+
+static void draw_move(DrawBuffer *out, POS position) {
+    if (out->error) return;
+    char command[64];
+    int n = mov_cur(position, command, 0, sizeof(command));
+    if (n < 0) { out->error = errno; return; }
+    draw_append(out, command, (size_t)n);
+}
+
+static int valid_glyph(Grapheme glyph) {
+    return glyph.bytes != NULL && glyph.byte_length > 0 && glyph.width > 0;
+}
+
+// 所有控制序列先在局部数组中生成，不把 snprintf 的截断结果交给终端。
+static int append_command(char *buf, int n, size_t cap, const char *format, ...) {
+    if (n < 0) return n;
+    if (!valid_output(buf, n, cap)) return -1;
+    char command[128];
+    va_list args;
+    va_start(args, format);
+    int count = vsnprintf(command, sizeof(command), format, args);
+    va_end(args);
+    if (count < 0) return -1;
+    if ((size_t)count >= sizeof(command)) { errno = EOVERFLOW; return -1; }
+    if ((size_t)count > cap - (size_t)n) { errno = ENOSPC; return -1; }
+    memcpy(buf + n, command, (size_t)count);
+    return n + count;
+}
 
 int get_terminal_width() {
     struct winsize w;
@@ -27,122 +74,106 @@ int get_terminal_height() {
     return 24; // default 24
 }
 
-int mov_cur(POS p, char* buf, int n, size_t cap) {
-    if (n < 0 || (size_t)n >= cap) return n;
-    int w = snprintf(buf + n, cap - n, "\033[%u;%uH", p.row, p.col);
-    if (w < 0 || (size_t)w >= cap - n) return (int)cap;
-    return n + w;
+int mov_cur(POS p, char *buf, int n, size_t cap) {
+    if (n < 0) return n;
+    if (!p.row || !p.col) { errno = EINVAL; return -1; }
+    return append_command(buf, n, cap, "\033[%u;%uH", p.row, p.col);
 }
 
-int set_cur_color(Color c, char* buf, int n, size_t cap) {
-    if (n < 0 || (size_t)n >= cap) return n;
-    int w = snprintf(buf+n, cap-n, "\033]12;#%02X%02X%02X\007",
-                     (unsigned int)c.r, (unsigned int)c.g, (unsigned int)c.b);
-    if (w < 0 || (size_t)w >= cap - n) return (int)cap;
-    return n + w;
+int set_cur_color(Color c, char *buf, int n, size_t cap) {
+    return append_command(buf, n, cap, "\033]12;#%02X%02X%02X\007",
+                          (unsigned int)c.r, (unsigned int)c.g, (unsigned int)c.b);
 }
 
-int set_cur_pattern(int pattern, char* buf, int n, size_t cap) {
-    if (n < 0 || (size_t)n >= cap) return n;
-    int w = snprintf(buf+n, cap-n, "\033[%d q", pattern);
-    if (w < 0 || (size_t)w >= cap - n) return (int)cap;
-    return n + w;
+int set_cur_pattern(int pattern, char *buf, int n, size_t cap) {
+    if (n < 0) return n;
+    if (pattern < 0 || pattern > 7) { errno = EINVAL; return -1; }
+    return append_command(buf, n, cap, "\033[%d q", pattern);
 }
 
-void reset_cursor() {
+void reset_cursor(void) {
     char command[64];
-    Color origin = {0xFF,0xFF,0xFF};
+    Color origin = {0xFF, 0xFF, 0xFF};
     int n = set_cur_color(origin, command, 0, sizeof(command));
     n = set_cur_pattern(1, command, n, sizeof(command));
-    write(STDOUT_FILENO, command, n);
+    if (n >= 0) write(STDOUT_FILENO, command, (size_t)n);
 }
 
-
-void clear_screen() {
+void clear_screen(void) {
     write(STDOUT_FILENO, "\033[2J", 4);
 }
 
-void enter_alt_screen() {
+void enter_alt_screen(void) {
     write(STDOUT_FILENO, "\033[?1049h", 8);
-
 }
 
-void exit_alt_screen() {
+void exit_alt_screen(void) {
     write(STDOUT_FILENO, "\033[?1049l", 8);
 }
 
 int set_fg(char *buf, int n, size_t cap, Color c) {
-    if (n < 0 || (size_t)n >= cap) return n;
-    int w = snprintf(buf + n, cap - n,
-                     "\033[38;2;%d;%d;%dm", c.r, c.g, c.b);
-    if (w < 0 || (size_t)w >= cap - n) return (int)cap;  // 截断
-    return n + w;
+    return append_command(buf, n, cap, "\033[38;2;%u;%u;%um",
+                          (unsigned int)c.r, (unsigned int)c.g, (unsigned int)c.b);
 }
 
 int set_bg(char *buf, int n, size_t cap, Color c) {
-    if (n < 0 || (size_t)n >= cap) return n;
-    int w = snprintf(buf + n, cap - n,
-                     "\033[48;2;%d;%d;%dm", c.r, c.g, c.b);
-    if (w < 0 || (size_t)w >= cap - n) return (int)cap;
-    return n + w;
+    return append_command(buf, n, cap, "\033[48;2;%u;%u;%um",
+                          (unsigned int)c.r, (unsigned int)c.g, (unsigned int)c.b);
 }
 
 int reset_color(char *buf, int n, size_t cap) {
-    if (n < 0 || (size_t)n >= cap) return n;
-    int w = snprintf(buf + n, cap - n, "\033[0m");
-    if (w < 0 || (size_t)w >= cap - n) return (int)cap;
-    return n + w;
+    return append_command(buf, n, cap, "\033[0m");
 }
 
-int render_bar(POS start, POS end, char *buf, int n, size_t cap) {
-    if (n < 0 || (size_t)n >= cap) return n;
-    if (start.row != end.row && start.col != end.col) return n;
-    n = mov_cur(start, buf, n, cap);
-    if (n < 0 || (size_t)n >= cap) return n;
-    if (start.row == end.row) {
-        for (unsigned int col = start.col; col < end.col && cap - (size_t)n > 5; col++)
-            buf[n++] = ' ';
-    } else {
-        for (unsigned int row = start.row; row < end.row; row++) {
-            POS position = {row, start.col};
-            n = mov_cur(position, buf, n, cap);
-            if (n < 0 || (size_t)n >= cap || cap - (size_t)n <= 5) break;
-            buf[n++] = ' ';
-        }
+static int render_axis(POS start, POS end, char *buf, int n, size_t cap,
+                       Grapheme horizontal, Grapheme vertical) {
+    if (n < 0) return n;
+    if (!start.row || !start.col || !end.row || !end.col) { errno = EINVAL; return -1; }
+    if (start.row == end.row && end.col >= start.col) {
+        unsigned int length = end.col - start.col;
+        if (length > INT_MAX) { errno = EOVERFLOW; return -1; }
+        return render_horizontal(start, (int)length, buf, n, cap, horizontal);
     }
-    return n;
-}
-
-int render_line(POS start, POS end, char *buf, int n, size_t cap) {
-    if (start.row == end.row && end.col >= start.col && end.col - start.col <= INT_MAX)
-        return render_horizontal(start, (int)(end.col - start.col), buf, n, cap, BORDER_SINGLE.top);
-    if (start.col == end.col && end.row >= start.row && end.row - start.row <= INT_MAX)
-        return render_vertical(start, (int)(end.row - start.row), buf, n, cap, BORDER_SINGLE.left);
+    if (start.col == end.col && end.row >= start.row) {
+        unsigned int length = end.row - start.row;
+        if (length > INT_MAX) { errno = EOVERFLOW; return -1; }
+        return render_vertical(start, (int)length, buf, n, cap, vertical);
+    }
     errno = EINVAL;
     return -1;
 }
 
-int render_text(POS start, const char* text, int text_len, char* buf, int n, size_t cap) {
-    if (n < 0 || (size_t)n >= cap || text_len < 0) return n;
-    n = mov_cur(start, buf, n, cap);
-    if (n < 0 || (size_t)n >= cap) return n;
-    size_t count = (size_t)text_len;
-    if (count > cap - (size_t)n) count = cap - (size_t)n;
-    memcpy(buf + n, text, count);
-    return n + (int)count;
+int render_bar(POS start, POS end, char *buf, int n, size_t cap) {
+    Grapheme space = {" ", 1, 1};
+    return render_axis(start, end, buf, n, cap, space, space);
 }
 
-// 按终端列宽裁剪文字，避免截断 UTF-8 字符，并替换不可显示的控制字符。
-int render_text_clipped(POS start, const char *text, int columns, char *buf,
-                      int n, size_t cap, int *columns_used) {
-    if (columns_used) *columns_used = 0;
-    if (n < 0 || (size_t)n >= cap) return n;
-    n = mov_cur(start, buf, n, cap);
-    if (n < 0 || (size_t)n >= cap) return n;
+int render_line(POS start, POS end, char *buf, int n, size_t cap) {
+    return render_axis(start, end, buf, n, cap, BORDER_SINGLE.top, BORDER_SINGLE.left);
+}
+
+int render_text(POS start, const char *text, int text_len, char *buf, int n, size_t cap) {
+    if (n < 0) return n;
+    if (!valid_output(buf, n, cap)) return -1;
+    if (text_len < 0 || (!text && text_len)) { errno = EINVAL; return -1; }
+    if (!text_len) return n;
+    DrawBuffer out = {NULL, (size_t)n, cap, 0};
+    draw_move(&out, start);
+    draw_append(&out, text, (size_t)text_len);
+    if (out.error) { errno = out.error; return -1; }
+    out = (DrawBuffer){buf, (size_t)n, cap, 0};
+    draw_move(&out, start);
+    draw_append(&out, text, (size_t)text_len);
+    return (int)out.used;
+}
+
+static void draw_clipped_text(DrawBuffer *out, POS start, const char *text,
+                              int columns, int *columns_used) {
+    draw_move(out, start);
     mbstate_t state = {0};
     size_t remaining = strlen(text);
     int used = 0;
-    while (remaining && used < columns) {
+    while (remaining && used < columns && !out->error) {
         wchar_t ch;
         size_t count = mbrtowc(&ch, text, remaining, &state);
         int width;
@@ -157,45 +188,33 @@ int render_text_clipped(POS start, const char *text, int columns, char *buf,
         const char *bytes = width < 0 ? "?" : text;
         size_t bytes_count = width < 0 ? 1 : count;
         if (width < 0) width = 1;
-        if (width > columns - used || bytes_count > cap - (size_t)n) break;
-        memcpy(buf + n, bytes, bytes_count);
-        n += (int)bytes_count;
+        if (width > columns - used) break; // 按显示列裁剪是正常操作，容量不足则是错误。
+        draw_append(out, bytes, bytes_count);
+        if (out->error) break;
         used += width;
         text += count;
         remaining -= count;
     }
+    *columns_used = used;
+}
+
+int render_text_clipped(POS start, const char *text, int columns, char *buf,
+                         int n, size_t cap, int *columns_used) {
+    if (n < 0) return n;
+    if (!valid_output(buf, n, cap)) return -1;
+    if (!text || columns < 0) { errno = EINVAL; return -1; }
+    if (!columns || !*text) {
+        if (columns_used) *columns_used = 0;
+        return n;
+    }
+    int used;
+    DrawBuffer out = {NULL, (size_t)n, cap, 0};
+    draw_clipped_text(&out, start, text, columns, &used);
+    if (out.error) { errno = out.error; return -1; }
+    out = (DrawBuffer){buf, (size_t)n, cap, 0};
+    draw_clipped_text(&out, start, text, columns, &used);
     if (columns_used) *columns_used = used;
-    return n;
-}
-
-// 先测量再填充，失败不会在调用方缓冲区留下半个字素或半段命令。
-typedef struct {
-    char *bytes; // NULL 表示测量阶段
-    size_t used, capacity;
-    int error;
-} DrawBuffer;
-
-static void draw_append(DrawBuffer *out, const char *bytes, size_t length) {
-    if (out->error) return;
-    if (length > out->capacity - out->used) { out->error = ENOSPC; return; }
-    if (out->bytes && length) memcpy(out->bytes + out->used, bytes, length);
-    out->used += length;
-}
-
-static void draw_move(DrawBuffer *out, POS position) {
-    char command[64];
-    int n = mov_cur(position, command, 0, sizeof(command));
-    draw_append(out, command, (size_t)n);
-}
-
-static int valid_glyph(Grapheme glyph) {
-    return glyph.bytes != NULL && glyph.byte_length > 0 && glyph.width > 0;
-}
-
-static int valid_output(char *buf, int n, size_t cap) {
-    if (!buf || n < 0 || (size_t)n > cap) { errno = EINVAL; return 0; }
-    if (cap > INT_MAX) { errno = EOVERFLOW; return 0; }
-    return 1;
+    return (int)out.used;
 }
 
 static void draw_horizontal(DrawBuffer *out, POS start, int length, Grapheme glyph) {
@@ -225,6 +244,7 @@ static void draw_vertical(DrawBuffer *out, POS start, int length, Grapheme glyph
 
 static int render_repeat(POS start, int length, char *buf, int n, size_t cap,
                          Grapheme glyph, int vertical) {
+    if (n < 0) return n;
     if (!valid_output(buf, n, cap)) return -1;
     if (length < 0) { errno = EINVAL; return -1; }
     if (!length) return n;
@@ -271,6 +291,7 @@ static void draw_color(DrawBuffer *out, Color color, int background) {
     char command[64];
     int n = background ? set_bg(command, 0, sizeof(command), color)
                        : set_fg(command, 0, sizeof(command), color);
+    if (n < 0) { if (!out->error) out->error = errno; return; }
     draw_append(out, command, (size_t)n);
 }
 
@@ -302,6 +323,7 @@ static void draw_rectangle(DrawBuffer *out, const Rect *r, const BorderGlyphs *g
 }
 
 int render_rect(char *buf, int n, size_t cap, Rect r) {
+    if (n < 0) return n;
     if (!valid_output(buf, n, cap)) return -1;
     if (!r.width || !r.height) return n;
     if (!r.position.row || !r.position.col || (r.style.borders & ~(unsigned int)BORDER_ALL) ||

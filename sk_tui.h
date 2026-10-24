@@ -73,13 +73,20 @@ typedef struct Rect {
     RectStyle style;
 } Rect;
 
+// 以下向 buf 追加命令的 int 接口统一约定：
+// - 成功返回新的已用字节数 n，不添加 NUL，恰好写满 cap 也是成功。
+// - 容量不足返回 -1 / ENOSPC，参数错误返回 -1 / EINVAL，长度溢出为 EOVERFLOW。
+// - 失败不修改 buf；传入 n < 0 时原样返回 n，保持 errno，支持错误链式传播。
+// - 调用方必须检查最终 n >= 0 后才能将其作为 write() 的长度。
+// - text / Grapheme 的源数据不可与 buf 的输出范围重叠。
 void clear_screen();
 int mov_cur(POS p, char* buf, int n , size_t cap);
 int set_cur_color(Color c, char* buf, int n, size_t cap);
-int set_cur_pattern(int pattern, char* buf, int n, size_t cap);
+int set_cur_pattern(int pattern, char* buf, int n, size_t cap); // pattern: 0..7
 void reset_cursor();
 int render_text(POS start, const char* text, int text_len, char* buf, int n, size_t cap);
-// columns 为最大显示列数；columns_used 可为 NULL，返回实际使用的列数。
+// columns 为最大显示列数；columns_used 可为 NULL，成功时写入实际使用的列数。
+// 按 columns 裁剪是正常操作；缓冲区放不下裁剪后的结果则返回 -1。
 int render_text_clipped(POS start, const char *text, int columns, char *buf,
                       int n, size_t cap, int *columns_used);
 int render_bar(POS start, POS end, char *buf, int n, size_t cap);

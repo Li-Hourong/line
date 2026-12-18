@@ -1,7 +1,7 @@
 #ifndef __CONFIG__
 #define __CONFIG__
 
-#include "sk_tui.h"
+#include "tui/tui.h"
 
 typedef struct config {
     Color state_bar_bg;

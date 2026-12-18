@@ -1,5 +1,5 @@
-#ifndef SK_TUI
-#define SK_TUI
+#ifndef __H_TUI__
+#define __H_TUI__
 #include <stddef.h>
 #include <stdbool.h>
 
@@ -86,12 +86,13 @@ typedef struct Rect {
     不以w_开头的函数, 一般把payload放在前几个参数, 把buf, n, cap放在最后
 */
 
-// 以下向 buf 追加命令的 int 接口统一约定：
+// 以下向 buf 追加命令的 int 接口（含 mov_cur、set_*、reset_color、render_*）统一约定：
 // - 成功返回新的已用字节数 n，不添加 NUL，恰好写满 cap 也是成功。
 // - 容量不足返回 -1 / ENOSPC，参数错误返回 -1 / EINVAL，长度溢出为 EOVERFLOW。
 // - 失败可能已修改 buf，应放弃本次输出；传入 n < 0 时原样返回 n，保持 errno。
 // - 调用方必须检查最终 n >= 0 后才能将其作为 write() 的长度。
 // - text / Glyph 的源数据不可与 buf 的输出范围重叠。
+// - cap 不得超过 INT_MAX；不需要输出时允许 n == cap，否则返回 ENOSPC。
 int get_terminal_width();
 int get_terminal_height();
 void w_clear_screen();
@@ -108,6 +109,8 @@ int render_text(POS start, const char* text, int text_len, char* buf, int n, siz
 // 按当前 locale 逐码点计算列宽，非打印字符或无效编码替换为 '?'。
 int render_text_clipped(POS start, const char *text, int columns, int *columns_used,
                         char *buf, int n, size_t cap);
+// 起点包含、终点不包含；仅支持向右的水平线或向下的垂直线。
+// 起终点相同不输出；斜线或反向区间返回 -1 / EINVAL。
 int render_bar(POS start, POS end, char *buf, int n, size_t cap);
 int render_line(POS start, POS end, char *buf, int n, size_t cap);
 // 仅向 buf 追加命令；成功返回新的字节数，失败返回 -1 并设置 errno。

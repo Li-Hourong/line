@@ -1,6 +1,5 @@
 #ifndef _SCREEN_
 #define _SCREEN_
-#include "buffer.h"
 #include "viewport_list.h"
 //#include "cli.h"
 
@@ -18,15 +17,16 @@ typedef struct Screen{
 
 void screen_init(Screen* s);
 // 按当前终端尺寸更新工作区和所有视口，保留视口比例、样式及焦点。
-// 成功返回 0；失败返回 -1、设置 errno，screen 和视口布局保持不变。
-int screen_resize(Screen *s);
+// s 非空、已初始化，内部视口布局均合法；尺寸换算不返回错误。
+void screen_resize(Screen *s);
 void screen_free(Screen* s);
 void render_screen(Screen* s);
-// 创建并置顶、聚焦新视口；成功返回 0，失败返回 -1、设置 errno。
+// s 非空、已初始化。创建并置顶、聚焦新视口；成功返回 0，失败返回 -1、设置 errno。
 // position 和 size 均为相对工作区的比例；失败时不改变链表和焦点。
 int new_viewport(Screen* s, RPOS position, Size size);
-int screen_focus_viewport(Screen *s, ViewportNode *node);
-int screen_remove_viewport(Screen *s, ViewportNode *node);
+// s 非空；node 是仍存活且属于 s 的节点，内部用断言检查，不返回运行时错误。
+void screen_focus_viewport(Screen *s, ViewportNode *node);
+void screen_remove_viewport(Screen *s, ViewportNode *node);
 void render_state(Screen* s);
 void render_cli(Screen* s);
 

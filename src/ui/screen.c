@@ -1,16 +1,14 @@
 #include "screen.h"
 #include "config.h"
-#include "buffer.h"
-#include "sk_tui.h"
-#include "viewport.h"
+#include "tui/tui.h"
 #include <stdlib.h>
 #include <unistd.h>
-#include <stdio.h>
-#include <string.h>
 #include <limits.h>
 #include <errno.h>
+#include <assert.h>
 
 void screen_init(Screen* s) {
+    assert(s != NULL);
     viewport_list_init(&s->view_list);
     s->focus = NULL;
     s->mode = SCREEN_LAYOUT;
@@ -19,23 +17,17 @@ void screen_init(Screen* s) {
     screen_resize(s);
 }
 
-int screen_resize(Screen *s) {
-    if (!s) { errno = EINVAL; return -1; }
+void screen_resize(Screen *s) {
+    assert(s != NULL);
     int width = get_terminal_width();
     int height = get_terminal_height();
     size_t workspace_width = width > 0 ? (size_t)width : 0;
     size_t workspace_height = height > 2 ? (size_t)(height - 2) : 0;
 
-    // 先用副本验证全部布局，再提交；换算只依赖传入尺寸，不需要缓存整个链表。
-    for (ViewportNode *node = s->view_list.head; node; node = node->next) {
-        Viewport updated = node->viewport;
-        if (viewport_update_rect(&updated, workspace_width, workspace_height) < 0) return -1;
-    }
-    for (ViewportNode *node = s->view_list.head; node; node = node->next)
-        viewport_update_rect(&node->viewport, workspace_width, workspace_height);
     s->workspace_width = workspace_width;
     s->workspace_height = workspace_height;
-    return 0;
+    for (ViewportNode *node = s->view_list.head; node; node = node->next)
+        viewport_update_rect(&node->viewport, workspace_width, workspace_height);
 }
 
 void screen_free(Screen* s) {
@@ -46,35 +38,31 @@ void screen_free(Screen* s) {
 }
 
 int new_viewport(Screen *s, RPOS position, Size size) {
-    if (!s) { errno = EINVAL; return -1; }
+    assert(s != NULL);
     Viewport viewport;
-    if (viewport_init(&viewport, s->workspace_width, s->workspace_height) < 0) return -1;
-    viewport.position = position;
-    viewport.size = size;
-    if (viewport_update_rect(&viewport, s->workspace_width, s->workspace_height) < 0) return -1;
+    viewport_init(&viewport, s->workspace_width, s->workspace_height);
+    if (viewport_set_layout(&viewport, position, size) < 0) return -1;
     ViewportNode *node = viewport_list_push_front(&s->view_list, &viewport);
     if (!node) return -1;
     s->focus = node;
     return 0;
 }
 
-int screen_focus_viewport(Screen *s, ViewportNode *node) {
-    if (!s) { errno = EINVAL; return -1; }
-    if (viewport_list_move_front(&s->view_list, node) < 0) return -1;
+void screen_focus_viewport(Screen *s, ViewportNode *node) {
+    assert(s != NULL);
+    viewport_list_move_front(&s->view_list, node);
     s->focus = node;
-    return 0;
 }
 
-int screen_remove_viewport(Screen *s, ViewportNode *node) {
-    if (!s) { errno = EINVAL; return -1; }
+void screen_remove_viewport(Screen *s, ViewportNode *node) {
+    assert(s != NULL);
     int was_focused = node == s->focus;
-    if (viewport_list_remove(&s->view_list, node) < 0) return -1;
+    viewport_list_remove(&s->view_list, node);
     if (was_focused) s->focus = s->view_list.head;
-    return 0;
 }
 
 void render_screen(Screen* s){
-    if (!s) return;
+    assert(s != NULL);
     size_t cap = 4096;
     char *command = malloc(cap);
     if (!command) return;

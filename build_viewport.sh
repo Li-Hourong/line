@@ -1,5 +1,5 @@
-#!/bin/bash
+#!/bin/sh
 set -eu
 
-mkdir -p build
-gcc -std=c11 -g -O0 viewport_list.c viewport.c screen.c sk_tui.c input.c main.c -o build/viewport-demo
+cd "$(dirname "$0")"
+exec make MODE=debug demo "$@"

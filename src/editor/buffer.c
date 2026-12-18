@@ -1,9 +1,8 @@
 #define _XOPEN_SOURCE 700
 #include "buffer.h"
 #include "config.h"
-#include "sk_tui.h"
+#include "tui/tui.h"
 #include <unistd.h>
-#include <sys/ioctl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -354,7 +353,8 @@ void render_buffer(Buffer* b) {
     char command[128];
     int n = set_bg(config.global_bg, command, 0, sizeof(command));
     n = set_fg(config.global_fg, command, n, sizeof(command));
-    write(STDOUT_FILENO, command, n);
+    if (n < 0) return;
+    write(STDOUT_FILENO, command, (size_t)n);
     
 
     // 逐行输出，避免长文件填满原来的固定大小整屏缓冲区。
@@ -367,7 +367,8 @@ void render_buffer(Buffer* b) {
             n = set_bg(config.cursor_config.line_color, command, n, sizeof(command));
         }
         
-        write(STDOUT_FILENO, command, n);
+        if (n < 0) return;
+        write(STDOUT_FILENO, command, (size_t)n);
         write(STDOUT_FILENO, "\033[K", 3);
         
         size_t length = get_line_length(b, row);
@@ -407,10 +408,10 @@ void render_buffer(Buffer* b) {
             j += ch.bytes;
         }
         if (used) write(STDOUT_FILENO, text, used);
-        char c[128];
         n = set_bg(config.global_bg, command, 0, sizeof(command));
         n = set_fg(config.global_fg, command, n, sizeof(command));
-        write(STDOUT_FILENO, command, n);
+        if (n < 0) return;
+        write(STDOUT_FILENO, command, (size_t)n);
     }
 
 }

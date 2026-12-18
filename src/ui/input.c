@@ -1,6 +1,6 @@
 #include "input.h"
 #include "screen.h"
-#include <errno.h>
+#include <assert.h>
 #include <poll.h>
 #include <string.h>
 #include <unistd.h>
@@ -97,7 +97,7 @@ static InputAction cycle_focus(Screen *s, int reverse) {
         if (reverse ? node->id < current : node->id > current)
             if (!next || (reverse ? node->id > next->id : node->id < next->id)) next = node;
     }
-    if (screen_focus_viewport(s, next ? next : wrap) < 0) return INPUT_ERROR;
+    screen_focus_viewport(s, next ? next : wrap);
     return INPUT_REDRAW;
 }
 
@@ -116,7 +116,6 @@ static InputAction adjust_edge(Viewport *v, int vertical, int far_edge, int delt
         else { if (end - start <= minimum) return INPUT_NONE; start++; }
     }
 
-    Viewport updated = *v;
     float position = vertical ? v->position.row : v->position.col;
     float size = vertical ? v->size.height : v->size.width;
     if (far_edge) size = (float)((double)end / extent - position);
@@ -125,15 +124,16 @@ static InputAction adjust_edge(Viewport *v, int vertical, int far_edge, int delt
         position = (float)((double)start / extent);
         size = (float)(fixed_end - position);
     }
-    if (vertical) { updated.position.row = position; updated.size.height = size; }
-    else { updated.position.col = position; updated.size.width = size; }
-    if (viewport_update_rect(&updated, v->base_width, v->base_height) < 0) return INPUT_ERROR;
-    *v = updated;
+    RPOS new_position = v->position;
+    Size new_size = v->size;
+    if (vertical) { new_position.row = position; new_size.height = size; }
+    else { new_position.col = position; new_size.width = size; }
+    if (viewport_set_layout(v, new_position, new_size) < 0) return INPUT_ERROR;
     return INPUT_REDRAW;
 }
 
 InputAction handle_key(Key key, Screen *s) {
-    if (!s) { errno = EINVAL; return INPUT_ERROR; }
+    assert(s != NULL);
     if (key == KEY_QUIT) return INPUT_QUIT;
     if (key == KEY_NEW_VIEWPORT) return create_viewport(s);
     if (key == KEY_TOGGLE_MODE) {

@@ -1,6 +1,50 @@
+# 项目结构与构建
+
+```text
+src/
+  main.c                 程序入口、终端生命周期和主循环
+  config.h               编译期配置
+  common.h               公共定义预留
+  tui/                   底层终端绘制，不依赖 ui 或 editor
+  ui/                    Screen、Viewport、双向链表、键盘输入；鼠标输入后续加入
+  editor/                Buffer、GapBuffer、文档编辑输入
+  vterm/                 虚拟终端 payload 预留模块
+tests/                   测试源码
+build/                   各模式的对象文件、模块静态库、可执行文件和测试日志
+.vscode/                 调试、构建和头文件搜索配置
+```
+
+跨模块包含使用以 `src/` 为根的路径，例如 `"tui/tui.h"`、`"ui/screen.h"`；
+同模块内部可使用 `"viewport.h"` 等短路径。Makefile 统一设置 `-Isrc`。
+UI 层不包含 editor 的头文件。editor 和未来的 vterm 作为平行的内容模块，
+后续通过统一的 viewport payload 接口接入；目前仍只运行视口布局交互。
+
+```sh
+make                    # release，生成 build/release/line
+make debug              # debug，生成 build/debug/line
+make test               # 默认测试 release 模块
+make MODE=debug test    # 测试 debug 模块
+make sanitize           # ASan/UBSan 构建及测试
+make MODE=debug demo    # 生成 build/debug/viewport-demo
+make clean              # 清理上述三种构建模式的产物
+```
+
+支持 `make -j4` 并行构建；头文件依赖由编译器的 `-MMD -MP` 自动跟踪。
+三个模式的对象文件和静态库相互隔离，测试自身始终启用断言。
+`tui`、`ui`、`editor` 分别生成 `libline_tui.a`、`libline_ui.a`、`libline_editor.a`。
+`vterm` 暂无源码，不生成库。测试日志位于 `build/<模式>/tests/*.log`，失败时会显示日志。
+sanitizer 默认设置 `ASAN_OPTIONS=detect_leaks=0`，便于受限调试环境运行；
+支持的平台可用 `ASAN_OPTIONS=detect_leaks=1 make sanitize` 开启泄漏检测。
+
+原来的 `build.sh`、`build_viewport.sh` 仅转发到 make，不再各自维护编译命令。
+VSCode 的构建任务调用 `make debug`，GDB 启动 `build/debug/line`。
+Microsoft C/C++ 扩展通过 `.vscode/c_cpp_properties.json` 配置 GCC 和 `src` 搜索路径；
+clangd 通过项目根目录的 `compile_flags.txt` 获取 C11、`-Isrc` 等公共参数。
+两者配置相互独立；修改后可执行 `clangd: Restart language server` 刷新 clangd 诊断。
+
 # TUI
-sk_tui.c
-sk_tui.h
+
+接口及实现位于 `src/tui/tui.h`、`src/tui/tui.c`。
 
 ## 字素、横竖线和矩形
 
@@ -48,38 +92,41 @@ if (n < 0) {
   无效编码和非打印字符替换为 `?`；容量不足仍返回错误，不当作正常裁剪。
 - 这些接口都只追加命令；只有 `w_` 开头的输出接口直接写终端。
 
+所有缓冲型 TUI 接口（`mov_cur`、`set_*`、`reset_color`、`render_*`）使用同一返回约定：
+成功返回新的总字节数 `n`，不添加 NUL，恰好写满 `cap` 也成功。
+容量不足返回 `-1` / `ENOSPC`，参数错误为 `EINVAL`，长度或坐标溢出为 `EOVERFLOW`。
+传入负 `n` 时原样返回并保留 `errno`，便于串联调用；最终仅在 `n >= 0` 时输出。
+失败后缓冲区可能已部分修改，应放弃本次输出。输出参数须满足非空 `buf`、
+`0 <= n <= cap <= INT_MAX`，`n == cap` 时仅不产生输出的操作可以成功。
+`render_bar` 和 `render_line` 的终点不包含在内，只接受向右或向下的轴向区间；
+起终点相同不输出，反向区间、斜线返回 `EINVAL`，容量不足不再被当作成功裁剪。
+
 ## 响应式视口布局
 
 `Viewport.position`（`RPOS`）和 `Viewport.size`（`Size`）保存相对基准工作区的
 浮点比例，`Viewport.rect` 保存实际整数绘制区域及样式。`base_width/base_height`
 保存调用方传入的工作区列数和行数，工作区从终端 (1, 1) 开始。
-比例换算由 viewport.c 负责，sk_tui.c 只绘制 `Rect`；viewport 不查询终端尺寸。
+比例换算由 viewport.c 负责，tui.c 只绘制 `Rect`；viewport 不查询终端尺寸。
 工作区变化时重新换算，不从整数结果反推比例。
 
 ```c
-#include "viewport.h"
+#include "ui/viewport.h"
 
 Viewport v;
 // 假设 s 为已初始化的 Screen *，工作区已扣除底部两行。
-if (viewport_init(&v, s->workspace_width, s->workspace_height) < 0) {
-    perror("viewport_init");
-    return;
-}
+viewport_init(&v, s->workspace_width, s->workspace_height);
 // 初始居中，宽高各占一半，带单线边框，颜色取自 config。
 v.rect.style.border_color = (Color){120, 200, 255};
 // 设置目标比例，不是增加量；成功后 rect 立即更新。
-if (viewport_resize(&v, (Size){.height = 0.6f, .width = 0.6f}) < 0 ||
-    viewport_relocate(&v, (RPOS){.row = 0.2f, .col = 0.2f}) < 0) {
+if (viewport_set_layout(&v, (RPOS){.row = 0.2f, .col = 0.2f},
+                         (Size){.height = 0.6f, .width = 0.6f}) < 0) {
     perror("viewport layout");
     return;
 }
 // 终端尺寸变化后，screen_resize(s) 更新工作区及其管理的全部视口。
 // 如 v 是独立的视口，则用更新后的工作区尺寸单独更新它。
 // 比例和样式保持不变，新的基准尺寸会保存到 v 中。
-if (viewport_update_rect(&v, s->workspace_width, s->workspace_height) < 0) {
-    perror("viewport_update_rect");
-    return;
-}
+viewport_update_rect(&v, s->workspace_width, s->workspace_height);
 char command[8192];
 int n = render_viewport(&v, command, 0, sizeof(command));
 if (n >= 0) write(STDOUT_FILENO, command, (size_t)n);
@@ -88,10 +135,16 @@ if (n >= 0) write(STDOUT_FILENO, command, (size_t)n);
 位置比例从 0 开始，位置和尺寸的范围为 `[0, 1]`，每个方向的位置与尺寸之和
 不能超过 1；实际终端坐标从 1 开始。分别对两侧边界向下取整，再相减得到宽高；
 例如 99 列的左右两个半屏得到 49 列和 50 列。内部会容忍常见浮点表示误差。
-四个 viewport 接口均成功返回 0，失败返回 -1 并设置 `errno`，不修改视口。
+`viewport_set_layout()` 是比例验证的统一入口，位置和大小一起验证；
+`viewport_resize()`、`viewport_relocate()` 委托给它。成功返回 0，非法比例返回
+-1 并设置 `errno = EINVAL`，失败时保持比例、实际矩形、基准尺寸和样式不变。
+所有对象指针须有效；视口初始化后，不应直接修改 `position/size`，应使用上述接口。
+`viewport_init()` 和 `viewport_update_rect()` 返回 void，基准尺寸须不超过 INT_MAX，
+换算接口依赖已合法的布局，不重复检查比例。前置条件用断言辅助检查，定义 NDEBUG
+后断言移除；必要的验证和实际更新不会依赖断言执行。
 零宽/零高合法，不强制扩大窗口；绘制有边框的实际区域仍须至少 2×2。
 基准宽高为 0 时保留比例并暂停相应区域的绘制，工作区恢复后可重新换算。
-基准宽高超过 INT_MAX 时返回 EOVERFLOW。screen 负责扣除状态栏、命令行，
+screen 负责扣除状态栏、命令行，
 并通过 `screen_resize(s)` 将新尺寸同步给所有已登记的视口。
 `screen_init()` 和 `refresh()` 都调用它；SIGWINCH 只设置标志，由主循环调用
 `refresh()` 完成尺寸同步、清屏和重绘。当前主程序运行视口布局交互，状态栏暂时隔离。
@@ -112,7 +165,11 @@ if (n >= 0) write(STDOUT_FILENO, command, (size_t)n);
 - `screen_free(s)` 释放全部节点并将焦点置空，可以重复调用。
 
 `Screen.focus` 为节点指针，使用 `s->focus->viewport` 访问当前窗口；空屏幕时为 NULL。
-上述创建、聚焦和删除接口成功返回 0，失败返回 -1 并设置 errno。
+`new_viewport()` 仍成功返回 0、失败返回 -1（比例错误、分配失败或创建序号溢出）。
+`screen_resize()` 返回 void，只遍历一次完成尺寸换算；聚焦、删除及对应的链表接口
+也返回 void，调用方须保证节点存活且属于当前链表，开发时由断言检查。
+链表初始化及插入要求非空有效参数；`screen_free(NULL)`、`viewport_list_clear(NULL)`
+允许作为空操作。空屏幕、零工作区、窗口达到边界都作为正常状态处理。
 `viewport_list.h` 还提供独立的插入、置顶、删除和清空接口；操作属于 screen 的节点时，
 应使用 screen 接口，以便同步维护焦点。链表没有原来 16 个窗口的固定上限。
 
@@ -136,11 +193,11 @@ cleanup_exit:
 # 浮动视口交互
 
 ```sh
-bash build.sh
-./line
+make
+./build/release/line
 ```
 
-也可运行 `bash build_viewport.sh && ./build/viewport-demo`，使用相同的主程序入口。
+也可运行 `bash build_viewport.sh && ./build/debug/viewport-demo`，使用相同的主程序入口。
 启动后没有视口。按 **Ctrl+N** 在可用区域中央创建一个占约一半宽高的窗口，
 自动聚焦、置顶并进入布局模式。窗口可以重叠，顶层窗口完整遮住底层内容。
 亮色边框表示焦点。状态栏、命令行和窗口正文暂未接入。
@@ -205,7 +262,7 @@ Tab 固定插入 `config.h` 中 `config.tab_space` 指定数量的空格（默�
 
 # GapBuffer 使用说明
 
-接口声明位于 `gap_buffer.h`，实现位于 `gap_buffer.c`。`Buffer.data` 使用
+接口声明位于 `src/editor/gap_buffer.h`，实现位于 `src/editor/gap_buffer.c`。`Buffer.data` 使用
 `GapBuffer` 存储文本，文件名、行索引、光标和视口仍由 `Buffer` 管理。
 
 ## 存储和坐标约定
@@ -247,7 +304,7 @@ gap buffer 自己的存储重叠。插入、删除失败时逻辑文本不变。
 ## 基本示例
 
 ```c
-#include "gap_buffer.h"
+#include "editor/gap_buffer.h"
 #include <stdio.h>
 
 int main(void) {
@@ -283,7 +340,7 @@ int main(void) {
 将示例保存为 `example.c`，在项目根目录编译：
 
 ```sh
-gcc -I. example.c gap_buffer.c -o example
+gcc -Isrc example.c src/editor/gap_buffer.c -o example
 ./example
 ```
 

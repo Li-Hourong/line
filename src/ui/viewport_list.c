@@ -2,9 +2,11 @@
 #include <errno.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <assert.h>
 
 void viewport_list_init(ViewportList *list) {
-    if (list) *list = (ViewportList){0};
+    assert(list != NULL);
+    *list = (ViewportList){0};
 }
 
 static void unlink_node(ViewportList *list, ViewportNode *node) {
@@ -25,7 +27,7 @@ static void prepend_node(ViewportList *list, ViewportNode *node) {
 }
 
 ViewportNode *viewport_list_push_front(ViewportList *list, const Viewport *viewport) {
-    if (!list || !viewport) { errno = EINVAL; return NULL; }
+    assert(list != NULL && viewport != NULL);
     if (list->count == SIZE_MAX || list->next_id == SIZE_MAX) { errno = EOVERFLOW; return NULL; }
     ViewportNode *node = malloc(sizeof(*node));
     if (!node) return NULL;
@@ -37,20 +39,18 @@ ViewportNode *viewport_list_push_front(ViewportList *list, const Viewport *viewp
     return node;
 }
 
-int viewport_list_move_front(ViewportList *list, ViewportNode *node) {
-    if (!list || !node || node->owner != list) { errno = EINVAL; return -1; }
-    if (node == list->head) return 0;
+void viewport_list_move_front(ViewportList *list, ViewportNode *node) {
+    assert(list != NULL && node != NULL && node->owner == list);
+    if (node == list->head) return;
     unlink_node(list, node);
     prepend_node(list, node);
-    return 0;
 }
 
-int viewport_list_remove(ViewportList *list, ViewportNode *node) {
-    if (!list || !node || node->owner != list) { errno = EINVAL; return -1; }
+void viewport_list_remove(ViewportList *list, ViewportNode *node) {
+    assert(list != NULL && node != NULL && node->owner == list);
     unlink_node(list, node);
     list->count--;
     free(node);
-    return 0;
 }
 
 void viewport_list_clear(ViewportList *list) {

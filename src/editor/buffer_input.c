@@ -1,6 +1,6 @@
 #include "buffer_input.h"
 #include "buffer.h"
-#include "sk_tui.h"
+#include "tui/tui.h"
 #include "config.h"
 #include <stdlib.h>
 #include <string.h>
@@ -133,8 +133,7 @@ void handle_buffer_key(Key k, Buffer* buffer) {
     POS position = buffer_cursor_position(buffer);
     char output[64];
     int n = mov_cur(position, output, 0, sizeof(output));
-    if (n > 0 && (size_t)n < sizeof(output))
-        write(STDOUT_FILENO, output, n);
+    if (n >= 0) write(STDOUT_FILENO, output, (size_t)n);
 }
 
 static int line_end(const Buffer *b, int row) {

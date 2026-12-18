@@ -4,6 +4,7 @@
 #include <float.h>
 #include <math.h>
 #include <limits.h>
+#include <assert.h>
 
 static int valid_ratio(float value) {
     return isfinite(value) && value >= 0.0f && value <= 1.0f;
@@ -19,20 +20,12 @@ static size_t relative_boundary(double ratio, size_t extent) {
     return (size_t)scaled;
 }
 
-int viewport_update_rect(Viewport *v, size_t base_width, size_t base_height) {
-    if (!v || !valid_ratio(v->position.row) || !valid_ratio(v->position.col) ||
-        !valid_ratio(v->size.height) || !valid_ratio(v->size.width)) {
-        errno = EINVAL;
-        return -1;
-    }
-    if (base_width > INT_MAX || base_height > INT_MAX) { errno = EOVERFLOW; return -1; }
+void viewport_update_rect(Viewport *v, size_t base_width, size_t base_height) {
+    assert(v != NULL);
+    assert(base_width <= INT_MAX && base_height <= INT_MAX);
     double right_ratio = (double)v->position.col + v->size.width;
     double bottom_ratio = (double)v->position.row + v->size.height;
-    // 允许位置与大小相加时常见的 float 表示误差。
-    if (right_ratio > 1.0 + 4.0 * FLT_EPSILON || bottom_ratio > 1.0 + 4.0 * FLT_EPSILON) {
-        errno = EINVAL;
-        return -1;
-    }
+    // set_layout 已验证边界；这里只消除允许的 float 表示误差。
     if (right_ratio > 1.0) right_ratio = 1.0;
     if (bottom_ratio > 1.0) bottom_ratio = 1.0;
 
@@ -45,11 +38,10 @@ int viewport_update_rect(Viewport *v, size_t base_width, size_t base_height) {
     v->rect.position = (POS){(unsigned int)top + 1, (unsigned int)left + 1};
     v->rect.width = right - left;
     v->rect.height = bottom - top;
-    return 0;
 }
 
-int viewport_init(Viewport *v, size_t base_width, size_t base_height) {
-    if (!v) { errno = EINVAL; return -1; }
+void viewport_init(Viewport *v, size_t base_width, size_t base_height) {
+    assert(v != NULL);
     Viewport initial = {
         .position = {.row = 0.25f, .col = 0.25f},
         .size = {.height = 0.5f, .width = 0.5f},
@@ -61,31 +53,37 @@ int viewport_init(Viewport *v, size_t base_width, size_t base_height) {
             .fill_background = true,
         },
     };
-    if (viewport_update_rect(&initial, base_width, base_height) < 0) return -1;
+    viewport_update_rect(&initial, base_width, base_height);
     *v = initial;
+}
+
+int viewport_set_layout(Viewport *v, RPOS position, Size size) {
+    assert(v != NULL);
+    if (!valid_ratio(position.row) || !valid_ratio(position.col) ||
+        !valid_ratio(size.height) || !valid_ratio(size.width) ||
+        (double)position.row + size.height > 1.0 + 4.0 * FLT_EPSILON ||
+        (double)position.col + size.width > 1.0 + 4.0 * FLT_EPSILON) {
+        errno = EINVAL;
+        return -1;
+    }
+    v->position = position;
+    v->size = size;
+    viewport_update_rect(v, v->base_width, v->base_height);
     return 0;
 }
 
 int viewport_resize(Viewport *v, Size size) {
-    if (!v) { errno = EINVAL; return -1; }
-    Viewport next = *v;
-    next.size = size;
-    if (viewport_update_rect(&next, next.base_width, next.base_height) < 0) return -1;
-    *v = next;
-    return 0;
+    assert(v != NULL);
+    return viewport_set_layout(v, v->position, size);
 }
 
 int viewport_relocate(Viewport *v, RPOS position) {
-    if (!v) { errno = EINVAL; return -1; }
-    Viewport next = *v;
-    next.position = position;
-    if (viewport_update_rect(&next, next.base_width, next.base_height) < 0) return -1;
-    *v = next;
-    return 0;
+    assert(v != NULL);
+    return viewport_set_layout(v, position, v->size);
 }
 
 int render_viewport(Viewport *v, char *buf, int n, size_t cap) {
     if (n < 0) return n;
-    if (!v) { errno = EINVAL; return -1; }
+    assert(v != NULL);
     return render_rect(&v->rect, buf, n, cap);
 }

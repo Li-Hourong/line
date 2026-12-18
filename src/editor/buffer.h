@@ -2,7 +2,7 @@
 #define _BUFFER_
 
 #include <stddef.h>
-#include "sk_tui.h"
+#include "tui/tui.h"
 #include "gap_buffer.h"
 
 

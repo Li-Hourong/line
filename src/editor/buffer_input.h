@@ -1,7 +1,7 @@
 #ifndef LINE_BUFFER_INPUT_H
 #define LINE_BUFFER_INPUT_H
 #include "buffer.h"
-#include "input.h"
+#include "ui/input.h"
 
 // 使用 input.h 的统一按键定义和解码，保留文档编辑处理，等待 payload 路由接入。
 void handle_buffer_key(Key k, Buffer *buffer);

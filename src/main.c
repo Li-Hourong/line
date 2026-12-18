@@ -1,14 +1,12 @@
 #define _POSIX_C_SOURCE 200809L
 #include "config.h"
-#include "sk_tui.h"
-#include "buffer.h"
-#include "screen.h"
-#include "input.h"
+#include "tui/tui.h"
+#include "ui/screen.h"
+#include "ui/input.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
 #include <termios.h>
-#include <sys/ioctl.h>
 #include <signal.h>
 #include <errno.h>
 #include <locale.h>
@@ -76,10 +74,7 @@ void handle_sigwinch(int sig) {
 }
 
 void refresh(Screen* s) {
-    if (screen_resize(s) < 0) {
-        perror("line: could not resize screen");
-        return;
-    }
+    screen_resize(s);
     w_clear_screen();
     render_screen(s);
 }
@@ -116,7 +111,11 @@ int main(void) {
     char command[32];
     int n = set_cur_color(config.cursor_config.cursor_color, command, 0, sizeof(command));
     n = set_cur_pattern(config.cursor_config.pattern, command, n, sizeof(command));
-    write(STDOUT_FILENO, command, n);
+    if (n < 0) {
+        perror("line: could not configure cursor");
+        cleanup_exit(EXIT_FAILURE, &screen);
+    }
+    write(STDOUT_FILENO, command, (size_t)n);
     
     
     refresh(&screen);

@@ -23,7 +23,7 @@ PROGRAM := $(BUILD_DIR)/line
 DEMO := $(BUILD_DIR)/viewport-demo
 
 TUI_SOURCES := src/tui/tui.c
-UI_SOURCES := src/ui/screen.c src/ui/viewport.c src/ui/viewport_list.c src/ui/input.c
+UI_SOURCES := src/ui/screen.c src/ui/viewport.c src/ui/viewport_list.c src/ui/input.c src/ui/cli.c
 EDITOR_SOURCES := src/editor/buffer.c src/editor/buffer_input.c src/editor/gap_buffer.c
 TUI_OBJECTS := $(patsubst src/%.c,$(BUILD_DIR)/obj/%.o,$(TUI_SOURCES))
 UI_OBJECTS := $(patsubst src/%.c,$(BUILD_DIR)/obj/%.o,$(UI_SOURCES))
@@ -36,7 +36,7 @@ EDITOR_LIB := $(BUILD_DIR)/lib/libline_editor.a
 LIBRARIES := $(EDITOR_LIB) $(UI_LIB) $(TUI_LIB)
 
 TEST_NAMES := test_tui test_render_primitives test_render_rect test_viewport \
-              test_viewport_list test_layout_input test_layout_failures \
+              test_viewport_list test_decode test_bindings test_cli test_layout_input test_layout_failures \
               test_screen_stack test_screen_resize test_gap_buffer test_input \
               test_utf8 test_tab_render test_buffer_save
 TEST_BINARIES := $(addprefix $(BUILD_DIR)/tests/,$(TEST_NAMES))
@@ -44,7 +44,7 @@ TEST_OBJECTS := $(addsuffix .o,$(TEST_BINARIES))
 TEST_MAIN_OBJECT := $(BUILD_DIR)/tests/main_refresh.o
 
 TUI_TESTS := test_tui test_render_primitives test_render_rect
-UI_TESTS := test_viewport test_viewport_list test_layout_input test_layout_failures \
+UI_TESTS := test_viewport test_viewport_list test_decode test_bindings test_cli test_layout_input test_layout_failures \
             test_screen_stack test_screen_resize
 $(addprefix $(BUILD_DIR)/tests/,$(TUI_TESTS)): TEST_LIBS = $(TUI_LIB)
 $(addprefix $(BUILD_DIR)/tests/,$(UI_TESTS)): TEST_LIBS = $(UI_LIB) $(TUI_LIB)
@@ -52,7 +52,7 @@ $(addprefix $(BUILD_DIR)/tests/,test_gap_buffer test_input test_utf8 test_tab_re
 
 WRAP_TERMINAL := -Wl,--wrap=get_terminal_width -Wl,--wrap=get_terminal_height
 $(addprefix $(BUILD_DIR)/tests/,$(TUI_TESTS)): TEST_WRAPPERS = -Wl,--wrap=write
-$(addprefix $(BUILD_DIR)/tests/,test_viewport test_layout_input): TEST_WRAPPERS = $(WRAP_TERMINAL)
+$(addprefix $(BUILD_DIR)/tests/,test_viewport test_cli test_layout_input): TEST_WRAPPERS = $(WRAP_TERMINAL)
 $(BUILD_DIR)/tests/test_layout_failures: TEST_WRAPPERS = $(WRAP_TERMINAL) -Wl,--wrap=malloc
 $(BUILD_DIR)/tests/test_screen_stack: TEST_WRAPPERS = $(WRAP_TERMINAL) -Wl,--wrap=write
 $(BUILD_DIR)/tests/test_screen_resize: TEST_WRAPPERS = $(WRAP_TERMINAL) -Wl,--wrap=write -Wl,--wrap=render_screen
@@ -66,7 +66,7 @@ ifeq ($(MODE),sanitize)
 TEST_ENV := ASAN_OPTIONS='$(ASAN_OPTIONS)'
 endif
 
-.PHONY: all debug release demo test sanitize clean
+.PHONY: all debug release demo test test-pty sanitize clean
 all: $(PROGRAM)
 
 debug:
@@ -85,6 +85,9 @@ test: $(TEST_BINARIES)
 			status=$$?; cat "$$test.log"; printf 'FAIL %s\n' "$${test##*/}"; exit $$status; \
 		fi; \
 	done
+
+test-pty: $(PROGRAM)
+	python3 tests/test_cli_pty.py $(PROGRAM)
 
 sanitize:
 	$(MAKE) MODE=sanitize all test

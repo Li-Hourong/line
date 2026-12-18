@@ -54,6 +54,10 @@ int get_terminal_height() {
     return 24; // default 24
 }
 
+int set_cur_visible(int visible, char *buf, int n, size_t cap) {
+    return append_command(buf, n, cap, "\033[?25%c", visible ? 'h' : 'l');
+}
+
 int mov_cur(POS p, char* buf, int n, size_t cap) {
     if (n < 0) return n;
     if (!p.row || !p.col) { errno = EINVAL; return -1; }
@@ -76,6 +80,7 @@ void w_reset_cursor() {
     Color origin = {0xFF,0xFF,0xFF};
     int n = set_cur_color(origin, command, 0, sizeof(command));
     n = set_cur_pattern(1, command, n, sizeof(command));
+    n = set_cur_visible(1, command, n, sizeof(command));
     if (n >= 0) write(STDOUT_FILENO, command, (size_t)n);
 }
 

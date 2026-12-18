@@ -1,7 +1,8 @@
 #ifndef _SCREEN_
 #define _SCREEN_
 #include "viewport_list.h"
-//#include "cli.h"
+#include "cli.h"
+#include <stdint.h>
 
 
 typedef enum ScreenMode { SCREEN_LAYOUT, SCREEN_CONTENT } ScreenMode;
@@ -10,9 +11,12 @@ typedef struct Screen{
     ViewportList view_list;
     ViewportNode *focus; // 不使用数组下标，置顶时仍指向同一视口
     ScreenMode mode;
+    ViewportNode *switch_prev; // 连续切换时，当前视口在原堆叠顺序中的前驱
+    int64_t switch_until_ms;
     size_t workspace_width;
     size_t workspace_height;
-    //CLI* cli;
+    int terminal_height;
+    CLI cli;
 } Screen;
 
 void screen_init(Screen* s);

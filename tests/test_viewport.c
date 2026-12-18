@@ -105,11 +105,11 @@ int main(void) {
     assert(viewport_relocate(&v, (RPOS){1, 1}) == 0);
     geometry(v, 41, 101, 0, 0);
 
-    // 40 行终端扣除两行后，满工作区视口只能占到第 38 行。
-    viewport_init(&v, 100, 38);
+    // 40 行终端只预留最后一行，满工作区视口可占到第 39 行。
+    viewport_init(&v, 100, 39);
     assert(viewport_relocate(&v, (RPOS){0, 0}) == 0);
     assert(viewport_resize(&v, (Size){1, 1}) == 0);
-    geometry(v, 1, 1, 100, 38);
+    geometry(v, 1, 1, 100, 39);
     viewport_update_rect(&v, 99, 28);
     geometry(v, 1, 1, 99, 28);
     assert(viewport_resize(&v, (Size){0.5f, 0.5f}) == 0);

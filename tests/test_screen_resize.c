@@ -5,7 +5,7 @@
 #include <string.h>
 #include <sys/types.h>
 
-static int terminal_width = 100, terminal_height = 42;
+static int terminal_width = 100, terminal_height = 41;
 static int cleared, rendered;
 int __wrap_get_terminal_width(void) { return terminal_width; }
 int __wrap_get_terminal_height(void) { return terminal_height; }
@@ -19,7 +19,7 @@ ssize_t __wrap_write(int fd, const void *bytes, size_t length) {
 
 static void synchronized(Screen *s) {
     assert(s->workspace_width == (terminal_width > 0 ? (size_t)terminal_width : 0));
-    assert(s->workspace_height == (terminal_height > 2 ? (size_t)(terminal_height - 2) : 0));
+    assert(s->workspace_height == (terminal_height > 1 ? (size_t)(terminal_height - 1) : 0));
     for (ViewportNode *node = s->view_list.head; node; node = node->next) {
         Viewport *v = &node->viewport;
         assert(v->base_width == s->workspace_width && v->base_height == s->workspace_height);
@@ -64,7 +64,7 @@ int main(void) {
     screen_remove_viewport(&s, edge);
     assert(s.focus == nodes[2]);
 
-    const int sizes[][2] = {{99, 41}, {80, 24}, {1, 2}, {0, 1}, {99, 0}, {100, 42}};
+    const int sizes[][2] = {{99, 41}, {80, 24}, {1, 2}, {0, 1}, {99, 0}, {100, 41}};
     for (int repeat = 0; repeat < 20; repeat++) {
         for (size_t i = 0; i < sizeof(sizes) / sizeof(*sizes); i++) {
             terminal_width = sizes[i][0]; terminal_height = sizes[i][1];

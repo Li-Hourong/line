@@ -21,9 +21,11 @@ typedef struct {
 } RPOS;
 
 typedef struct Cursor {
+    POS position;       // 终端实际坐标，从 (1, 1) 开始；局部偏移须先换算
+    bool visible;       // 是否显示真实终端光标
     Color cursor_color;
     Color line_color;
-    int pattern; // 1, 2 for block 3, 4 for underscore 5, 6 for |
+    int pattern;        // 终端光标样式，沿用 set_cur_pattern() 的编号
 } Cursor;
 
 typedef struct Glyph {
@@ -99,6 +101,7 @@ void w_clear_screen();
 void w_enter_alt_screen();
 void w_exit_alt_screen();
 void w_reset_cursor();
+int set_cur_visible(int visible, char *buf, int n, size_t cap);
 int mov_cur(POS p, char* buf, int n , size_t cap);
 int set_cur_color(Color c, char* buf, int n, size_t cap);
 int set_cur_pattern(int pattern, char* buf, int n, size_t cap); // pattern: 0..7

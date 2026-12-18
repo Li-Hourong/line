@@ -100,7 +100,7 @@ static void test_keys(void) {
     const Key expected[] = {
         (Key)'a', (Key)' ', (Key)'Z', KEY_TAB, KEY_ENTER, KEY_ENTER,
         KEY_BACKSPACE, KEY_BACKSPACE, KEY_DELETE, KEY_UP, KEY_LEFT,
-        KEY_HOME, KEY_END, KEY_NONE, KEY_SAVE
+        KEY_HOME, KEY_END, KEY_CTRL_UP, KEY_CTRL('S')
     };
     int fds[2];
     assert(pipe(fds) == 0);
@@ -150,7 +150,7 @@ static void test_save_key(void) {
     for (int i = 0; i < 5; i++) handle_buffer_key(KEY_RIGHT, &b);
     handle_buffer_key(KEY_DOWN, &b);
     assert(b.cur_pos.col == 5 && b.actual_cur_pos.col == 0);
-    handle_buffer_key(KEY_SAVE, &b);
+    handle_buffer_key(KEY_CTRL('S'), &b);
     assert(b.modified == 0);
     assert(b.cur_pos.row == 1 && b.cur_pos.col == 5 && b.actual_cur_pos.col == 0);
     FILE *file = fopen(path, "rb");
@@ -164,7 +164,7 @@ static void test_save_key(void) {
 
     buffer_init(&b);
     type(&b, "new");
-    handle_buffer_key(KEY_SAVE, &b); // 未命名缓冲区保存失败，保留修改和光标。
+    handle_buffer_key(KEY_CTRL('S'), &b); // 未命名缓冲区保存失败，保留修改和光标。
     assert(b.modified == 1 && b.actual_cur_pos.col == 3);
     buffer_free(&b);
 }

@@ -46,6 +46,17 @@ void viewport_list_move_front(ViewportList *list, ViewportNode *node) {
     prepend_node(list, node);
 }
 
+void viewport_list_restore_front(ViewportList *list, ViewportNode *prev) {
+    assert(list && prev && prev->owner == list && prev != list->head);
+    ViewportNode *node = list->head;
+    unlink_node(list, node);
+    node->prev = prev;
+    node->next = prev->next;
+    if (node->next) node->next->prev = node;
+    else list->tail = node;
+    prev->next = node;
+}
+
 void viewport_list_remove(ViewportList *list, ViewportNode *node) {
     assert(list != NULL && node != NULL && node->owner == list);
     unlink_node(list, node);

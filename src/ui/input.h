@@ -13,16 +13,40 @@ typedef enum Key {
     KEY_BACKSPACE,
     KEY_DELETE,
     KEY_TAB,
-    KEY_SAVE,
+    KEY_ESC,
     KEY_SHIFT_UP,
     KEY_SHIFT_DOWN,
     KEY_SHIFT_LEFT,
     KEY_SHIFT_RIGHT,
+    KEY_CTRL_UP, KEY_CTRL_DOWN, KEY_CTRL_LEFT, KEY_CTRL_RIGHT,
     KEY_SHIFT_TAB,
-    KEY_NEW_VIEWPORT,
-    KEY_TOGGLE_MODE,
-    KEY_QUIT,
+    KEY_F2,
 } Key;
+
+#define KEY_CTRL(letter) ((Key)((letter) & 31))
+
+typedef enum Context {
+    CTX_LAYOUT = 1, CTX_CONTENT = 2, CTX_CLI = 4,
+    CTX_VIEW = CTX_LAYOUT | CTX_CONTENT, CTX_GLOBAL = CTX_VIEW | CTX_CLI
+} Context;
+
+typedef enum Direction { DIR_UP, DIR_LEFT, DIR_DOWN, DIR_RIGHT } Direction;
+
+typedef enum Action {
+    ACT_NEW, ACT_CLOSE, ACT_CLEAR, ACT_QUIT, ACT_LAYOUT, ACT_CONTENT, ACT_CYCLE, ACT_RECENT,
+    ACT_TOP, ACT_BOTTOM, ACT_LEFT, ACT_RIGHT,
+    ACT_EXTEND, ACT_MOVE, ACT_FULLSCREEN,
+    ACT_COMMAND, ACT_CANCEL, ACT_SUBMIT, ACT_BACKSPACE, ACT_DELETE,
+    ACT_PREV, ACT_NEXT, ACT_HOME, ACT_END
+} Action;
+
+typedef struct Binding {
+    Context context;
+    Key key;
+    Action action;
+    int arg;
+    const char *hint;
+} Binding;
 
 typedef enum InputAction {
     INPUT_ERROR = -1,
@@ -33,9 +57,10 @@ typedef enum InputAction {
 
 struct Screen;
 
-// 无输入、超时或信号中断时返回 KEY_NONE，让主循环处理退出和尺寸变化。
+// 单独的 Esc 等待序列超时后返回 KEY_ESC；无输入或信号中断时返回 KEY_NONE。
 Key get_key(void);
-// 只处理布局和模式，不直接绘制；内容模式暂不向 payload 转发输入。
+const Binding *lookup_binding(Context context, Key key);
+InputAction run_action(struct Screen *screen, Action action, int arg);
 InputAction handle_key(Key key, struct Screen *screen);
 
 #endif

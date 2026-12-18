@@ -130,7 +130,10 @@ int main(void) {
             InputAction action = handle_key(k, &screen);
             if (action == INPUT_QUIT) need_exit = 1;
             else if (action == INPUT_REDRAW) refresh(&screen);
-            else if (action == INPUT_ERROR) write(STDOUT_FILENO, "\a", 1);
+            else if (action == INPUT_ERROR) {
+                write(STDOUT_FILENO, "\a", 1);
+                refresh(&screen);
+            }
         }
     }
 

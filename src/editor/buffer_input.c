@@ -78,8 +78,8 @@ void handle_buffer_key(Key k, Buffer* buffer) {
 
     int old_row = buffer->actual_cur_pos.row;
     int edited = 0;
-    switch (k) {
-        case KEY_SAVE:
+    switch ((int)k) {
+        case KEY_CTRL('S'):
             if (buffer_save(buffer) != 0) write(STDOUT_FILENO, "\a", 1);
             return;
         case KEY_UP:

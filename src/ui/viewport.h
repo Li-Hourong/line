@@ -8,7 +8,7 @@ typedef struct viewport {
     Size size;     // 相对基准工作区的宽高比例，包含边框
     Rect rect;     // 当前整数绘制区域；样式保存在 rect.style 中
     size_t base_width;  // 工作区列数，原点为终端 (1, 1)
-    size_t base_height; // 工作区行数，不包含底部状态栏和命令行
+    size_t base_height; // 工作区行数，不包含最后一行命令行
 } Viewport;
 
 // 前置条件：v 非空；基准尺寸不超过 INT_MAX，零尺寸合法（暂停绘制）。

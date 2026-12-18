@@ -27,6 +27,8 @@ void viewport_list_init(ViewportList *list);
 ViewportNode *viewport_list_push_front(ViewportList *list, const Viewport *viewport);
 // list 非空；node 必须是仍存活且属于 list 的节点，内部用断言检查。
 void viewport_list_move_front(ViewportList *list, ViewportNode *node);
+// 将顶层节点放回 prev 之后；prev 属于 list 且不是顶层。
+void viewport_list_restore_front(ViewportList *list, ViewportNode *prev);
 // 删除并释放节点，调用方负责更新指向它的焦点等引用。
 void viewport_list_remove(ViewportList *list, ViewportNode *node);
 // 允许 list 为 NULL。

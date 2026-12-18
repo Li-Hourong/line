@@ -17,12 +17,13 @@ build/                   各模式的对象文件、模块静态库、可执行�
 跨模块包含使用以 `src/` 为根的路径，例如 `"tui/tui.h"`、`"ui/screen.h"`；
 同模块内部可使用 `"viewport.h"` 等短路径。Makefile 统一设置 `-Isrc`。
 UI 层不包含 editor 的头文件。editor 和未来的 vterm 作为平行的内容模块，
-后续通过统一的 viewport payload 接口接入；目前仍只运行视口布局交互。
+后续通过统一的 viewport payload 接口接入；目前运行视口布局和底部 CLI。
 
 ```sh
 make                    # release，生成 build/release/line
 make debug              # debug，生成 build/debug/line
 make test               # 默认测试 release 模块
+make test-pty           # Linux 伪终端集成测试，需要 Python 3.11+
 make MODE=debug test    # 测试 debug 模块
 make sanitize           # ASan/UBSan 构建及测试
 make MODE=debug demo    # 生成 build/debug/viewport-demo
@@ -42,9 +43,32 @@ Microsoft C/C++ 扩展通过 `.vscode/c_cpp_properties.json` 配置 GCC 和 `src
 clangd 通过项目根目录的 `compile_flags.txt` 获取 C11、`-Isrc` 等公共参数。
 两者配置相互独立；修改后可执行 `clangd: Restart language server` 刷新 clangd 诊断。
 
+## Payload 接口
+
+`src/ui/payload.h` 定义 viewport 内容的公共契约。`Payload` 只包含 `void *data`
+和 `const PayloadOps *ops`；editor、vterm 或插件各自构造实例及操作表，UI 不判断具体类型。
+当前仅定义接口，尚未在 viewport 中绑定内容或路由输入。
+
+`PayloadArea` 是调用时传入的临时正文区域，已扣除边框，包含终端绝对起点和实际行列数，
+不在 payload 中重复保存。`render` 追加缓冲命令，`resize` 通知尺寸，`handle_key`
+返回无变化/重绘/失败，`get_cursor` 通过现有 `Cursor` 返回光标，`destroy` 释放实例。
+光标查询同样接收正文区域，将内容局部偏移换算为 `Cursor.position` 的终端实际坐标；
+无需另建光标类型或让内容持有 viewport 指针。
+
+`render`、`destroy` 必需；其余回调可为 NULL。绘制遵循 TUI 返回规则，只读实例、
+限制在正文范围内，不直接写终端，允许输出容量不足后重试；零尺寸区域不输出。
+`resize` 成功返回 0，失败返回 -1 并设置 errno；UI 需要处理失败后才能使用新的内容尺寸。
+绑定成功后由 viewport 拥有实例，失败仍由调用方负责；临时结构副本仅借用指针，
+不能因此多次销毁同一实例。正文区域、光标输出参数在调用后不得被回调保存。
+
 # TUI
 
 接口及实现位于 `src/tui/tui.h`、`src/tui/tui.c`。
+
+`Cursor` 描述终端光标状态：`position` 为从 (1, 1) 开始的实际终端坐标，
+`visible` 表示是否显示，`cursor_color` 和 `pattern` 表示外观。
+`pattern` 沿用 `set_cur_pattern()` 的样式编号；`line_color` 保留为编辑器当前行的高亮颜色。
+UI 在绘制最后一行后设置真实光标。命令输入期间显示插入光标，其他时间暂时隐藏，等待正文接入。
 
 ## 字素、横竖线和矩形
 
@@ -113,7 +137,7 @@ if (n < 0) {
 #include "ui/viewport.h"
 
 Viewport v;
-// 假设 s 为已初始化的 Screen *，工作区已扣除底部两行。
+// 假设 s 为已初始化的 Screen *，工作区已扣除底部一行。
 viewport_init(&v, s->workspace_width, s->workspace_height);
 // 初始居中，宽高各占一半，带单线边框，颜色取自 config。
 v.rect.style.border_color = (Color){120, 200, 255};
@@ -144,10 +168,10 @@ if (n >= 0) write(STDOUT_FILENO, command, (size_t)n);
 后断言移除；必要的验证和实际更新不会依赖断言执行。
 零宽/零高合法，不强制扩大窗口；绘制有边框的实际区域仍须至少 2×2。
 基准宽高为 0 时保留比例并暂停相应区域的绘制，工作区恢复后可重新换算。
-screen 负责扣除状态栏、命令行，
+screen 只为命令行预留最后一行，
 并通过 `screen_resize(s)` 将新尺寸同步给所有已登记的视口。
 `screen_init()` 和 `refresh()` 都调用它；SIGWINCH 只设置标志，由主循环调用
-`refresh()` 完成尺寸同步、清屏和重绘。当前主程序运行视口布局交互，状态栏暂时隔离。
+`refresh()` 完成尺寸同步、清屏和重绘。
 
 ## 视口堆叠链表
 
@@ -198,9 +222,10 @@ make
 ```
 
 也可运行 `bash build_viewport.sh && ./build/debug/viewport-demo`，使用相同的主程序入口。
-启动后没有视口。按 **Ctrl+N** 在可用区域中央创建一个占约一半宽高的窗口，
+启动时处于内容模式，没有视口。按 **Ctrl+P** 进入布局模式，按 **Enter** 返回内容模式。按 **Ctrl+N** 在可用区域中央创建一个占约一半宽高的窗口，
 自动聚焦、置顶并进入布局模式。窗口可以重叠，顶层窗口完整遮住底层内容。
-亮色边框表示焦点。状态栏、命令行和窗口正文暂未接入。
+亮色边框表示焦点。视口可扩展到倒数第二行，最后一行左侧显示快捷键和英文操作说明，例如 `Ctrl+N  new viewport`。
+右侧显示 `CONTENT MODE` 或 `LAYOUT MODE`。输入命令时仍显示 `LAYOUT MODE`，终端过窄时隐藏模式名。
 
 | 布局模式按键 | 操作 |
 | --- | --- |
@@ -208,13 +233,21 @@ make
 | Shift+↑ / Shift+↓ | 下边界向上收缩 / 向下扩展 |
 | ← / → | 左边界向左扩展 / 向右收缩 |
 | Shift+← / Shift+→ | 右边界向左收缩 / 向右扩展 |
-| Tab / Shift+Tab | 按创建顺序向前 / 向后切换焦点，并将选中窗口置顶 |
+| Ctrl+W / A / S / D | 将上 / 左 / 下 / 右边缘拉到工作区边界，其他三边不动 |
+| Ctrl+方向键 | 整体移动一行或一列，保持宽高，到边界停止 |
+| Ctrl+F | 当前视口铺满工作区，保留最后一行 CLI |
+| Tab | 按创建顺序切换到下一个视口并置顶 |
 | Enter | 进入内容模式（当前仅占位，不加载文件或运行终端） |
-| F2 | 切换布局 / 内容模式；无视口时保持布局模式 |
-| R | 清空所有视口，回到初始空布局 |
-| Q | 在布局模式退出 |
+| `:` | 开始输入命令 |
+| R / r | 清空所有视口，回到初始空布局 |
+| Q / q | 在布局模式退出 |
 
-**Ctrl+N**、**F2**、**Ctrl+Q / Ctrl+C** 在两种模式下均有效。
+**Shift+Tab** 在所有模式下都可用。单按切回上一个使用的视口，连续按时按最近使用顺序循环。
+终端通常不报告 Shift 松开事件，因此相邻两次按键间隔达到 750 毫秒或按下其他键就结束本轮切换。
+可在 `src/config.h` 中调整 `ACT_RECENT` 的毫秒参数。切换保留当前模式、命令文本和光标，
+提交命令时以切换后的焦点为准。
+
+**Ctrl+N**、**Ctrl+P**、**Ctrl+Q** 在两种模式下均有效。
 内容模式下的方向键和 Tab 不再调整窗口或切换焦点，后续可交给文件或终端内容。
 每次边界调整移动 1 行或 1 列，手动收缩限制为 10 列、4 行，没有固定窗口数量上限。
 工作区不足 10×4 时暂停新建和边界调整；初始窗口会在工作区内满足该最小尺寸。
@@ -222,6 +255,43 @@ make
 每个视口保存相对工作区的位置和大小，链表记录图层顺序，节点创建序号决定 Tab 轮换顺序。
 终端缩放时按比例重新计算整数边界，不更新比例，避免反复缩放产生累计误差。
 缩放时不强制扩大窗口；有边框的实际区域不足 2×2 时暂停绘制，恢复尺寸后重新显示。
+
+### 底部命令行
+
+布局模式下按 `:` 开始输入命令。左右方向键移动光标，Home / End 跳到首尾，
+Backspace / Delete 删除前后字符。按 Enter 提交，按 `:` 或 Esc 放弃输入。
+取消或提交普通命令后仍在布局模式，可立即用方向键调整视口，再按 Enter 返回内容模式。
+例如按 Ctrl+P，输入 `:help`，按 Enter 查看帮助。冒号用于取消，不能作为参数输入。
+输入期间 Ctrl+Q 可退出，Ctrl+N 和 Ctrl+P 不生效，q 和 r 作为普通文本输入。外层终端保留 `ISIG`，
+Ctrl+C 通常会触发 SIGINT 并退出，单改映射表无法重绑。
+
+命令区分大小写，支持最多 511 个可打印 ASCII 字符。长行随光标横向滚动，
+缩放不清空输入。超长或输入非 ASCII 时提示符变为 `!`，本次提交会报错，
+请取消后重新输入。命令不会交给 shell。
+
+| 命令 | 行为 |
+| --- | --- |
+| `help` | 显示命令用法 |
+| `new` | 同 Ctrl+N，创建并聚焦新视口，进入布局模式 |
+| `close` | 关闭当前视口，聚焦下一层；关闭最后一个后回到空布局 |
+| `quit` | 退出程序 |
+| `open <type> [args]` | 请求在当前视口打开内容，需要已有焦点 |
+
+装配层可设置 `screen.cli.open`，接收目标视口、类型和剩余参数字符串。
+返回 `OPEN_CONTENT` 进入内容模式，`OPEN_OK` 保持模式。当前未注册具体类型，
+`open` 会显示 `Payload type unavailable`。
+
+### 修改快捷键
+
+编辑 `src/config.h` 的 `bindings[]` 后运行 `make`。每项依次配置作用范围、按键、
+动作、整数参数和英文提示。例如把 `ACT_NEW` 的 `KEY_CTRL('N')` 改为
+`KEY_CTRL('B')`，底部按键名会自动变为 `Ctrl+B`。逐格调整边界的参数为 ±1，`ACT_MOVE` 和 `ACT_EXTEND` 使用 `DIR_UP/LEFT/DOWN/RIGHT`，
+轮换参数为 1（向前）或 -1（向后）。Tab、Enter、Backspace 与部分 Ctrl
+组合共用终端字节，应使用对应的特殊键常量。
+
+CLI 中显式绑定的字符优先，其余可打印字符作为文本输入。其余按键先查当前范围（`CTX_LAYOUT`、`CTX_CONTENT` 或
+`CTX_CLI`），布局和内容模式再查 `CTX_VIEW`，最后查 `CTX_GLOBAL`。
+相同范围内重复绑定取第一条。内容模式未匹配的按键预留给 payload。
 
 `input.c/.h` 负责统一按键解码及 screen 布局操作，`handle_key()` 返回是否需要重绘或退出，
 由 main 处理输出和生命周期。`buffer_input.c/.h` 保留文档编辑，入口为 `handle_buffer_key()`。
@@ -253,7 +323,7 @@ Tab 固定插入 `config.h` 中 `config.tab_space` 指定数量的空格（默�
 光标内部仍保存字节偏移，状态栏列号显示展开后的列位置。
 
 `get_key()` 使用 `1..255` 表示输入字节，方向键、Enter、Backspace、Delete 等
-特殊键从 `256` 开始编号。`handle_key()` 在实际光标位置调用 gap buffer 编辑接口，
+特殊键从 `256` 开始编号。`handle_buffer_key()` 在实际光标位置调用 gap buffer 编辑接口，
 重建行索引后更新光标、视口并重绘。`check_cur()` 继续只负责光标校正。
 存储与光标内部位置使用字节偏移，左右移动和删除按 UTF-8 码点处理；
 汉字、全角标点等显示宽度通过 `wcwidth()` 计算，需使用 UTF-8 locale。
@@ -385,10 +455,3 @@ if (gap_buffer_insert(&buffer->data, pos, "\n", 1) != 0) {
 
 存储接口和 `buffer_reindex()` 都不会自动移动编辑光标。
 目前行索引采用全文重建，后续可优化为增量更新。
-
-# TODO: 
-1. 字素簇（组合字符、复杂 emoji）的整体移动与删除
-2. 多窗口
-cli
-3种意外关闭:
-终端被关闭, ssh连接中断, 直接断电机器关机

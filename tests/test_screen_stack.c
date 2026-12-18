@@ -6,12 +6,21 @@
 
 static int width = 100, height = 42;
 static const int *expected;
+static const char *mode;
 static int count, writes, large_frame;
 int __wrap_get_terminal_width(void) { return width; }
 int __wrap_get_terminal_height(void) { return height; }
 
 ssize_t __wrap_write(int fd, const void *bytes, size_t length) {
     (void)fd;
+    if (writes == count) {
+        char footer[64];
+        int n = snprintf(footer, sizeof(footer), "\033[%d;%zuH%s\033[?25l",
+                         height, width - strlen(mode) + 1, mode);
+        assert(length == (size_t)n && !memcmp(bytes, footer, length));
+        writes++;
+        return length;
+    }
     assert(writes < count);
     char prefix[64];
     int n = snprintf(prefix, sizeof(prefix), "\033[48;2;%d;0;0m", expected[writes]);
@@ -23,9 +32,10 @@ ssize_t __wrap_write(int fd, const void *bytes, size_t length) {
 }
 
 static void frame(Screen *s, const int *values, int length) {
+    mode = s->mode == SCREEN_CONTENT ? "CONTENT MODE" : "LAYOUT MODE";
     expected = values; count = length; writes = 0;
     render_screen(s);
-    assert(writes == count);
+    assert(writes == count + 1);
 }
 
 int main(void) {

@@ -352,8 +352,8 @@ void render_buffer(Buffer* b) {
     ensure_cursor_visible(b);
 
     char command[128];
-    int n = set_bg(command, 0, sizeof(command), config.global_bg);
-    n = set_fg(command, n, sizeof(command), config.global_fg);
+    int n = set_bg(config.global_bg, command, 0, sizeof(command));
+    n = set_fg(config.global_fg, command, n, sizeof(command));
     write(STDOUT_FILENO, command, n);
     
 
@@ -364,7 +364,7 @@ void render_buffer(Buffer* b) {
         char command[128];
         int n = mov_cur(position, command, 0, sizeof(command));
         if (row == (size_t)b->actual_cur_pos.row) {
-            n = set_bg(command, n, sizeof(command), config.cursor_config.line_color);
+            n = set_bg(config.cursor_config.line_color, command, n, sizeof(command));
         }
         
         write(STDOUT_FILENO, command, n);
@@ -408,8 +408,8 @@ void render_buffer(Buffer* b) {
         }
         if (used) write(STDOUT_FILENO, text, used);
         char c[128];
-        n = set_bg(command, 0, sizeof(command), config.global_bg);
-        n = set_fg(command, n, sizeof(command), config.global_fg);
+        n = set_bg(config.global_bg, command, 0, sizeof(command));
+        n = set_fg(config.global_fg, command, n, sizeof(command));
         write(STDOUT_FILENO, command, n);
     }
 

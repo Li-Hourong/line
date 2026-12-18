@@ -1,280 +1,172 @@
 #include "input.h"
-#include "buffer.h"
-#include "sk_tui.h"
-#include "config.h"
-#include <stdlib.h>
-#include <string.h>
+#include "screen.h"
+#include <errno.h>
 #include <poll.h>
+#include <string.h>
 #include <unistd.h>
-#include <limits.h>
 
-// 调用前需关闭终端的 ICANON 和 ECHO。超时也让主循环有机会处理信号。
-#define KEY_TIMEOUT_MS 100
+enum { KEY_TIMEOUT_MS = 100, VIEWPORT_MIN_WIDTH = 10, VIEWPORT_MIN_HEIGHT = 4 };
+
+static Key decode_csi(const char *sequence) {
+    static const struct { const char *bytes; Key key; } keys[] = {
+        {"A", KEY_UP}, {"B", KEY_DOWN}, {"C", KEY_RIGHT}, {"D", KEY_LEFT},
+        {"1;2A", KEY_SHIFT_UP}, {"1;2B", KEY_SHIFT_DOWN},
+        {"1;2C", KEY_SHIFT_RIGHT}, {"1;2D", KEY_SHIFT_LEFT},
+        {"Z", KEY_SHIFT_TAB}, {"12~", KEY_TOGGLE_MODE},
+        {"H", KEY_HOME}, {"1~", KEY_HOME}, {"7~", KEY_HOME},
+        {"F", KEY_END}, {"4~", KEY_END}, {"8~", KEY_END}, {"3~", KEY_DELETE},
+    };
+    for (size_t i = 0; i < sizeof(keys) / sizeof(*keys); i++)
+        if (strcmp(sequence, keys[i].bytes) == 0) return keys[i].key;
+    return KEY_NONE;
+}
 
 Key get_key(void) {
     enum { INITIAL, ESCAPE, CSI, SS3, IGNORE_CSI };
     static int state = INITIAL;
-    static int csi_code = 0;
+    static char sequence[24];
+    static size_t length;
 
-    // 限制单次消费量，避免持续的无效输入占住主循环。
     for (int i = 0; i < 32; i++) {
-        struct pollfd input = { .fd = STDIN_FILENO, .events = POLLIN };
-        int ready = poll(&input, 1, KEY_TIMEOUT_MS);
-        if (ready <= 0) {
-            // 包括 EINTR：返回主循环处理退出/重绘；丢弃未完成序列。
+        struct pollfd input = {.fd = STDIN_FILENO, .events = POLLIN};
+        if (poll(&input, 1, KEY_TIMEOUT_MS) <= 0 || !(input.revents & POLLIN)) {
             state = INITIAL;
             return KEY_NONE;
         }
-        if (!(input.revents & POLLIN)) {
-            state = INITIAL;
-            return KEY_NONE;
-        }
-
         unsigned char ch;
-        if (read(STDIN_FILENO, &ch, 1) != 1) {
-            state = INITIAL;
-            return KEY_NONE;
-        }
-
-        if (ch == '\033') {
-            state = ESCAPE;
-            continue;
-        }
+        if (read(STDIN_FILENO, &ch, 1) != 1) { state = INITIAL; return KEY_NONE; }
+        if (ch == '\033') { state = ESCAPE; continue; }
         if (state == INITIAL) {
-            if (ch == 0x13) return KEY_SAVE; // Ctrl+S
-            if (ch == '\t') return KEY_TAB;
-            if (ch == '\r' || ch == '\n') return KEY_ENTER;
-            if (ch == 127 || ch == '\b') return KEY_BACKSPACE;
-            if (ch >= 32) return (Key)ch;
-            return KEY_NONE;
+            switch (ch) {
+                case 0x0e: return KEY_NEW_VIEWPORT; // Ctrl+N
+                case 0x03: case 0x11: return KEY_QUIT; // Ctrl+C / Ctrl+Q
+                case 0x13: return KEY_SAVE;
+                case '\t': return KEY_TAB;
+                case '\r': case '\n': return KEY_ENTER;
+                case 127: case '\b': return KEY_BACKSPACE;
+                default: return ch >= 32 ? (Key)ch : KEY_NONE;
+            }
         }
-
         if (state == ESCAPE) {
-            if (ch == '[') { state = CSI; csi_code = 0; }
+            length = 0;
+            if (ch == '[') state = CSI;
             else if (ch == 'O') state = SS3;
-            else {
-                state = INITIAL;
-                return KEY_NONE;
-            }
+            else { state = INITIAL; return KEY_NONE; }
             continue;
         }
-
-        // 支持 CSI 3~（Delete）、1~/7~（Home）、4~/8~（End）。
-        if (state == CSI && ch >= '0' && ch <= '9') {
-            if (csi_code > 99) state = IGNORE_CSI;
-            else csi_code = csi_code * 10 + ch - '0';
-            continue;
+        if (state == SS3) {
+            state = INITIAL;
+            if (ch == 'Q') return KEY_TOGGLE_MODE; // xterm F2
+            sequence[0] = (char)ch; sequence[1] = '\0';
+            return decode_csi(sequence);
         }
-        if ((state == CSI || state == IGNORE_CSI) && ch >= 0x20 && ch <= 0x3f) {
-            state = IGNORE_CSI;
-            continue;
+        if (ch >= 0x40 && ch <= 0x7e) {
+            int previous = state;
+            state = INITIAL;
+            if (previous == IGNORE_CSI) return KEY_NONE;
+            sequence[length++] = (char)ch;
+            sequence[length] = '\0';
+            return decode_csi(sequence);
         }
-        int previous_state = state;
-        state = INITIAL;
-        if (previous_state == IGNORE_CSI) return KEY_NONE;
-        if (previous_state == CSI && csi_code != 0) {
-            if (ch != '~') return KEY_NONE;
-            switch (csi_code) {
-                case 1: case 7: return KEY_HOME;
-                case 3: return KEY_DELETE;
-                case 4: case 8: return KEY_END;
-                default: return KEY_NONE;
-            }
-        }
-
-        switch (ch) {
-            case 'A': return KEY_UP;
-            case 'B': return KEY_DOWN;
-            case 'C': return KEY_RIGHT;
-            case 'D': return KEY_LEFT;
-            case 'H': return KEY_HOME;
-            case 'F': return KEY_END;
-            default: return KEY_NONE;
-        }
+        if (ch < 0x20 || ch > 0x3f || length >= sizeof(sequence) - 2) state = IGNORE_CSI;
+        if (state == CSI) sequence[length++] = (char)ch;
     }
     return KEY_NONE;
 }
 
-// 根据逻辑字节偏移更新光标；编辑后不保留旧的目标列。
-static void cursor_at_offset(Buffer *b, size_t position) {
-    size_t row = 0;
-    while (row + 1 < b->line_count && b->line_offsets[row + 1] <= position) row++;
-    size_t col = b->line_count ? position - b->line_offsets[row] : 0;
-    b->cur_pos.row = row > INT_MAX ? INT_MAX : (int)row;
-    b->cur_pos.col = col > INT_MAX ? INT_MAX : (int)col;
-    b->actual_cur_pos = b->cur_pos;
+static InputAction create_viewport(Screen *s) {
+    if (s->workspace_width < VIEWPORT_MIN_WIDTH || s->workspace_height < VIEWPORT_MIN_HEIGHT)
+        return INPUT_NONE;
+    Size size = {.height = 0.5f, .width = 0.5f};
+    if (s->workspace_width / 2 < VIEWPORT_MIN_WIDTH)
+        size.width = (float)VIEWPORT_MIN_WIDTH / s->workspace_width;
+    if (s->workspace_height / 2 < VIEWPORT_MIN_HEIGHT)
+        size.height = (float)VIEWPORT_MIN_HEIGHT / s->workspace_height;
+    RPOS position = {.row = (1.0f - size.height) / 2, .col = (1.0f - size.width) / 2};
+    if (new_viewport(s, position, size) < 0) return INPUT_ERROR;
+    s->mode = SCREEN_LAYOUT;
+    return INPUT_REDRAW;
 }
 
-// 返回 1 表示文本已修改，0 表示边界处无操作，-1 表示失败。
-static int edit_text(Key key, Buffer *b) {
-    size_t position = b->line_count
-        ? b->line_offsets[b->actual_cur_pos.row] + b->actual_cur_pos.col : 0;
-    size_t count = 0;
-    int inserting = key != KEY_BACKSPACE && key != KEY_DELETE;
-    char bytes[4];
-    if (inserting) {
-        if (key == KEY_TAB) {
-            if (config.tab_space <= 0) return 0;
-            count = (size_t)config.tab_space;
-            if (count > (size_t)(INT_MAX - b->actual_cur_pos.col)) return -1;
-            char *spaces = malloc(count);
-            if (spaces == NULL) return -1;
-            memset(spaces, ' ', count);
-            int result = gap_buffer_insert(&b->data, position, spaces, count);
-            free(spaces);
-            if (result != 0) return -1;
-        } else {
-            bytes[0] = key == KEY_ENTER ? '\n' : (char)key;
-            count = 1;
-            if (gap_buffer_insert(&b->data, position, bytes, count) != 0) return -1;
-        }
+static InputAction cycle_focus(Screen *s, int reverse) {
+    if (!s->focus || s->view_list.count < 2) return INPUT_NONE;
+    ViewportNode *next = NULL, *wrap = NULL;
+    size_t current = s->focus->id;
+    for (ViewportNode *node = s->view_list.head; node; node = node->next) {
+        if (!wrap || (reverse ? node->id > wrap->id : node->id < wrap->id)) wrap = node;
+        if (reverse ? node->id < current : node->id > current)
+            if (!next || (reverse ? node->id > next->id : node->id < next->id)) next = node;
+    }
+    if (screen_focus_viewport(s, next ? next : wrap) < 0) return INPUT_ERROR;
+    return INPUT_REDRAW;
+}
+
+static InputAction adjust_edge(Viewport *v, int vertical, int far_edge, int delta) {
+    if (v->base_width < VIEWPORT_MIN_WIDTH || v->base_height < VIEWPORT_MIN_HEIGHT)
+        return INPUT_NONE;
+    size_t extent = vertical ? v->base_height : v->base_width;
+    size_t start = (vertical ? v->rect.position.row : v->rect.position.col) - 1;
+    size_t end = start + (vertical ? v->rect.height : v->rect.width);
+    size_t minimum = vertical ? VIEWPORT_MIN_HEIGHT : VIEWPORT_MIN_WIDTH;
+    if (delta < 0) {
+        if (far_edge) { if (end - start <= minimum) return INPUT_NONE; end--; }
+        else { if (!start) return INPUT_NONE; start--; }
     } else {
-        if (key == KEY_BACKSPACE) {
-            if (position == 0) return 0;
-            count = 1;
-            // 行首退格时完整删除上一行的 LF 或 CRLF。
-            if (b->actual_cur_pos.col == 0 && b->actual_cur_pos.row > 0) {
-                size_t row = (size_t)b->actual_cur_pos.row - 1;
-                size_t end = b->line_offsets[row] + get_line_length(b, row);
-                count = position - end;
-            } else count = position - buffer_prev_char(b, position);
-            position -= count;
-        } else {
-            if (position == b->length) return 0;
-            count = buffer_next_char(b, position) - position;
-            if (gap_buffer_get(&b->data, position) == '\r' &&
-                position + 1 < b->length && gap_buffer_get(&b->data, position + 1) == '\n')
-                count = 2;
-        }
-        if (count > sizeof(bytes)) return -1;
-        gap_buffer_read(&b->data, position, bytes, count);
-        if (gap_buffer_erase(&b->data, position, count) != 0) return -1;
+        if (far_edge) { if (end >= extent) return INPUT_NONE; end++; }
+        else { if (end - start <= minimum) return INPUT_NONE; start++; }
     }
 
-    if (buffer_reindex(b) != 0) {
-        // 索引分配失败时回滚文本；删除留下的 gap 足以容纳原字节，无需扩容。
-        if (inserting) gap_buffer_erase(&b->data, position, count);
-        else gap_buffer_insert(&b->data, position, bytes, count);
-        return -1;
+    Viewport updated = *v;
+    float position = vertical ? v->position.row : v->position.col;
+    float size = vertical ? v->size.height : v->size.width;
+    if (far_edge) size = (float)((double)end / extent - position);
+    else {
+        double fixed_end = (double)position + size;
+        position = (float)((double)start / extent);
+        size = (float)(fixed_end - position);
     }
-    cursor_at_offset(b, position + (inserting ? count : 0));
-    return 1;
+    if (vertical) { updated.position.row = position; updated.size.height = size; }
+    else { updated.position.col = position; updated.size.width = size; }
+    if (viewport_update_rect(&updated, v->base_width, v->base_height) < 0) return INPUT_ERROR;
+    *v = updated;
+    return INPUT_REDRAW;
 }
 
-void handle_key(Key k, Buffer* buffer) {
-    if (buffer == NULL || k == KEY_NONE) return;
+InputAction handle_key(Key key, Screen *s) {
+    if (!s) { errno = EINVAL; return INPUT_ERROR; }
+    if (key == KEY_QUIT) return INPUT_QUIT;
+    if (key == KEY_NEW_VIEWPORT) return create_viewport(s);
+    if (key == KEY_TOGGLE_MODE) {
+        if (!s->focus) return INPUT_NONE;
+        s->mode = s->mode == SCREEN_LAYOUT ? SCREEN_CONTENT : SCREEN_LAYOUT;
+        return INPUT_REDRAW;
+    }
+    if (s->mode == SCREEN_CONTENT) return INPUT_NONE;
 
-    int old_row = buffer->actual_cur_pos.row;
-    int edited = 0;
-    switch (k) {
-        case KEY_SAVE:
-            if (buffer_save(buffer) != 0) write(STDOUT_FILENO, "\a", 1);
-            return;
-        case KEY_UP:
-            buffer->cur_pos.row--;
-        break;
-        case KEY_DOWN:
-            if (buffer->cur_pos.row < INT_MAX) buffer->cur_pos.row++;
-        break;
-        case KEY_LEFT:
-            buffer->cur_pos.col = buffer->actual_cur_pos.col - 1;
-        break;
-        case KEY_RIGHT:
-            buffer->cur_pos.col = buffer->actual_cur_pos.col;
-            if (buffer->cur_pos.col < INT_MAX) buffer->cur_pos.col++;
-        break;
-        case KEY_HOME:
-            buffer->cur_pos.col = 0;
-            break;
-        case KEY_END: {
-            size_t length = get_line_length(buffer, buffer->actual_cur_pos.row);
-            buffer->cur_pos.col = length < INT_MAX ? (int)length : INT_MAX;
-            break;
-        }
+    switch ((int)key) {
+        case 'q': case 'Q': return INPUT_QUIT;
+        case 'r': case 'R':
+            screen_free(s);
+            return INPUT_REDRAW;
+        case KEY_TAB: return cycle_focus(s, 0);
+        case KEY_SHIFT_TAB: return cycle_focus(s, 1);
         case KEY_ENTER:
-        case KEY_BACKSPACE:
-        case KEY_DELETE:
-        case KEY_TAB:
-            edited = edit_text(k, buffer);
-            if (edited == 0) return;
-            break;
-        default:
-            if ((int)k < 32 || (int)k > 255 || (int)k == 127) return;
-            edited = edit_text(k, buffer);
-            break;
+            if (!s->focus) return INPUT_NONE;
+            s->mode = SCREEN_CONTENT;
+            return INPUT_REDRAW;
+        default: break;
     }
-    if (edited < 0) {
-        write(STDOUT_FILENO, "\a", 1);
-        return;
+    if (!s->focus) return INPUT_NONE;
+    Viewport *v = &s->focus->viewport;
+    switch (key) {
+        case KEY_UP: return adjust_edge(v, 1, 0, -1);
+        case KEY_DOWN: return adjust_edge(v, 1, 0, 1);
+        case KEY_SHIFT_UP: return adjust_edge(v, 1, 1, -1);
+        case KEY_SHIFT_DOWN: return adjust_edge(v, 1, 1, 1);
+        case KEY_LEFT: return adjust_edge(v, 0, 0, -1);
+        case KEY_RIGHT: return adjust_edge(v, 0, 0, 1);
+        case KEY_SHIFT_LEFT: return adjust_edge(v, 0, 1, -1);
+        case KEY_SHIFT_RIGHT: return adjust_edge(v, 0, 1, 1);
+        default: return INPUT_NONE;
     }
-    if (edited > 0) buffer->modified = 1;
-
-    check_cur(buffer);
-
-    int old_top = buffer->top;
-    int old_left = buffer->left_col;
-    ensure_cursor_visible(buffer);
-    if (edited || old_row != buffer->actual_cur_pos.row ||
-        old_top != buffer->top || old_left != buffer->left_col)
-        render_buffer(buffer);
-
-    POS position = buffer_cursor_position(buffer);
-    char output[64];
-    int n = mov_cur(position, output, 0, sizeof(output));
-    if (n > 0 && (size_t)n < sizeof(output))
-        write(STDOUT_FILENO, output, n);
-}
-
-static int line_end(const Buffer *b, int row) {
-    size_t length = get_line_length(b, (size_t)row);
-    return length > INT_MAX ? INT_MAX : (int)length;
-}
-
-void check_cur(Buffer* b) {
-    if (b == NULL) return;
-    if (b->line_count == 0) {
-        b->cur_pos = (Offset){0, 0};
-        b->actual_cur_pos = b->cur_pos;
-        return;
-    }
-
-    // actual_cur_pos 仍是移动前的位置，用它判断本次是否改变了行。
-    int row_changed = b->cur_pos.row != b->actual_cur_pos.row;
-    size_t last = b->line_count - 1;
-    int last_row = last > INT_MAX ? INT_MAX : (int)last;
-    if (b->cur_pos.row < 0) b->cur_pos.row = 0;
-    if (b->cur_pos.row > last_row) b->cur_pos.row = last_row;
-
-    int end = line_end(b, b->cur_pos.row);
-    if (!row_changed) {
-        // 水平移动越过行首/行尾时跨行；文件首尾则停住。
-        if (b->cur_pos.col < 0) {
-            if (b->cur_pos.row > 0) {
-                b->cur_pos.row--;
-                b->cur_pos.col = line_end(b, b->cur_pos.row);
-            } else {
-                b->cur_pos.col = 0;
-            }
-        } else if (b->cur_pos.col > end) {
-            if (b->cur_pos.row < last_row) {
-                b->cur_pos.row++;
-                b->cur_pos.col = 0;
-            } else {
-                b->cur_pos.col = end;
-            }
-        }
-    } else if (b->cur_pos.col < 0) {
-        b->cur_pos.col = 0;
-    }
-
-    // 垂直移动只限制实际位置，保留 cur_pos.col 供回到长行时恢复。
-    if (!row_changed) {
-        int forward = b->cur_pos.row == b->actual_cur_pos.row &&
-                      b->cur_pos.col > b->actual_cur_pos.col;
-        b->cur_pos.col = buffer_align_col(b, b->cur_pos.row, b->cur_pos.col, forward);
-    }
-    b->actual_cur_pos = b->cur_pos;
-    end = line_end(b, b->cur_pos.row);
-    if (b->actual_cur_pos.col > end) b->actual_cur_pos.col = end;
-    b->actual_cur_pos.col = buffer_align_col(b, b->actual_cur_pos.row, b->actual_cur_pos.col, 0);
 }

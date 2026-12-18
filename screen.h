@@ -1,23 +1,33 @@
 #ifndef _SCREEN_
 #define _SCREEN_
 #include "buffer.h"
+#include "viewport_list.h"
 //#include "cli.h"
 
 
+typedef enum ScreenMode { SCREEN_LAYOUT, SCREEN_CONTENT } ScreenMode;
+
 typedef struct Screen{
-    Buffer** buf_list;
-    int buf_count;
-    int focus;
+    ViewportList view_list;
+    ViewportNode *focus; // 不使用数组下标，置顶时仍指向同一视口
+    ScreenMode mode;
+    size_t workspace_width;
+    size_t workspace_height;
     //CLI* cli;
 } Screen;
 
 void screen_init(Screen* s);
+// 按当前终端尺寸更新工作区和所有视口，保留视口比例、样式及焦点。
+// 成功返回 0；失败返回 -1、设置 errno，screen 和视口布局保持不变。
+int screen_resize(Screen *s);
 void screen_free(Screen* s);
 void render_screen(Screen* s);
-void add_buf(Screen*s, Buffer*buf);
+// 创建并置顶、聚焦新视口；成功返回 0，失败返回 -1、设置 errno。
+// position 和 size 均为相对工作区的比例；失败时不改变链表和焦点。
+int new_viewport(Screen* s, RPOS position, Size size);
+int screen_focus_viewport(Screen *s, ViewportNode *node);
+int screen_remove_viewport(Screen *s, ViewportNode *node);
 void render_state(Screen* s);
-
-
-void render_cli();
+void render_cli(Screen* s);
 
 #endif

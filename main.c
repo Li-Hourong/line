@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 #include "config.h"
 #include "sk_tui.h"
 #include "buffer.h"
@@ -12,7 +13,6 @@
 #include <errno.h>
 #include <locale.h>
     
-#define ENTER_ALT_SCREEN "\033[?1049h\033[2J\033[3J\033[H"
 #define LEAVE_ALT_SCREEN "\033[?1049l"
 
 static volatile sig_atomic_t in_alt_screen = 0;
@@ -61,7 +61,7 @@ void cleanup_exit(int status, Screen* screen) {
     }
     disable_raw_mode();
     screen_free(screen);
-    reset_cursor();
+    w_reset_cursor();
     exit(status);
 }
 
@@ -76,28 +76,18 @@ void handle_sigwinch(int sig) {
 }
 
 void refresh(Screen* s) {
-    clear_screen();
+    if (screen_resize(s) < 0) {
+        perror("line: could not resize screen");
+        return;
+    }
+    w_clear_screen();
     render_screen(s);
 }
 
-int main(int argc, char **argv) {
+int main(void) {
     setlocale(LC_CTYPE, "");
     Screen screen;
     screen_init(&screen);
-
-    if (screen.buf_list == NULL) {
-        fprintf(stderr, "line: could not allocate screen\n");
-        cleanup_exit(EXIT_FAILURE, &screen);
-    }
-
-    Buffer initial_buffer;
-    Buffer* init_buf = &initial_buffer;
-    buffer_init(init_buf);
-    add_buf(&screen, init_buf);
-    if (argc > 1 && buffer_open(init_buf, argv[1]) != 0) {
-        fprintf(stderr, "line: could not open file: %s\n", argv[1]);
-        cleanup_exit(EXIT_FAILURE, &screen);
-    }
 
     struct sigaction sa;
     sa.sa_handler = handle_exit_signal;
@@ -118,8 +108,8 @@ int main(int argc, char **argv) {
         cleanup_exit(EXIT_FAILURE, &screen);
     }
 
-    //write(STDOUT_FILENO, ENTER_ALT_SCREEN, sizeof(ENTER_ALT_SCREEN) - 1);
-    enter_alt_screen();
+    //write(STDOUT_FILENO, w_enter_alt_screen, sizeof(w_enter_alt_screen) - 1);
+    w_enter_alt_screen();
     in_alt_screen = 1;
 
     //set cursor
@@ -133,16 +123,15 @@ int main(int argc, char **argv) {
     while (!need_exit) {
         if (need_resize) {
             need_resize = 0;
-            // 终端尺寸变了：先清屏，再重绘
-            // 注意：备用屏幕本身不随窗口变化自动重排，最好整体清一次
-            //write(STDOUT_FILENO, "\033[2J", 4);
-            //draw_statusbar(get_terminal_height()-1);
+            // refresh 先同步工作区和全部视口，再清屏重绘。
             refresh(&screen);
         }
         Key k = get_key();
         if (!need_exit && k != KEY_NONE) {
-            handle_key(k, screen.buf_list[screen.focus]);
-            render_state(&screen);
+            InputAction action = handle_key(k, &screen);
+            if (action == INPUT_QUIT) need_exit = 1;
+            else if (action == INPUT_REDRAW) refresh(&screen);
+            else if (action == INPUT_ERROR) write(STDOUT_FILENO, "\a", 1);
         }
     }
 

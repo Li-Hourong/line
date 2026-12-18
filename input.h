@@ -1,10 +1,9 @@
-#ifndef __INPUT__
-#define __INPUT__
-#include "buffer.h"
+#ifndef LINE_INPUT_H
+#define LINE_INPUT_H
 
 typedef enum Key {
     KEY_NONE,
-    KEY_UP = 256, // 1..255 留给普通输入字节，避免与特殊键冲突
+    KEY_UP = 256, // 1..255 留给普通输入字节
     KEY_DOWN,
     KEY_LEFT,
     KEY_RIGHT,
@@ -14,15 +13,29 @@ typedef enum Key {
     KEY_BACKSPACE,
     KEY_DELETE,
     KEY_TAB,
-    KEY_SAVE
+    KEY_SAVE,
+    KEY_SHIFT_UP,
+    KEY_SHIFT_DOWN,
+    KEY_SHIFT_LEFT,
+    KEY_SHIFT_RIGHT,
+    KEY_SHIFT_TAB,
+    KEY_NEW_VIEWPORT,
+    KEY_TOGGLE_MODE,
+    KEY_QUIT,
 } Key;
 
-// 普通输入返回字节值；特殊键返回对应枚举。无输入或中断返回 KEY_NONE。
-Key get_key(void);
-void handle_key(Key k, Buffer *buffer);
-// cur_pos 是移动后的目标，actual_cur_pos 是移动前的位置。
-// 只校正光标位置，不修改视口或输出终端内容；每次移动后调用一次。
-void check_cur(Buffer* b);
+typedef enum InputAction {
+    INPUT_ERROR = -1,
+    INPUT_NONE,
+    INPUT_REDRAW,
+    INPUT_QUIT,
+} InputAction;
 
+struct Screen;
+
+// 无输入、超时或信号中断时返回 KEY_NONE，让主循环处理退出和尺寸变化。
+Key get_key(void);
+// 只处理布局和模式，不直接绘制；内容模式暂不向 payload 转发输入。
+InputAction handle_key(Key key, struct Screen *screen);
 
 #endif

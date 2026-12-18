@@ -5,9 +5,7 @@
 #include "sk_tui.h"
 #include "gap_buffer.h"
 
-typedef struct  {
-    float height, width;
-} Size;
+
 
 // 文档内的相对位置，从 (0, 0) 开始；与终端使用的 POS 区分。
 typedef struct {

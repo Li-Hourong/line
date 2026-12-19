@@ -57,8 +57,15 @@ typedef enum InputAction {
 
 struct Screen;
 
-// 单独的 Esc 等待序列超时后返回 KEY_ESC；无输入或信号中断时返回 KEY_NONE。
-Key get_key(void);
+// 零初始化。每次输入一个字节，未完成或未知序列返回 KEY_NONE。
+typedef struct KeyDecoder {
+    enum { KEY_INITIAL, KEY_ESCAPE, KEY_CSI, KEY_SS3, KEY_IGNORE_CSI } state;
+    char sequence[24];
+    unsigned length;
+} KeyDecoder;
+
+Key key_decoder_feed(KeyDecoder *decoder, unsigned char byte);
+Key key_decoder_timeout(KeyDecoder *decoder);
 const Binding *lookup_binding(Context context, Key key);
 InputAction run_action(struct Screen *screen, Action action, int arg);
 InputAction handle_key(Key key, struct Screen *screen);

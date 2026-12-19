@@ -5,12 +5,9 @@
 #include "config.h"
 #include <stdio.h>
 #include <assert.h>
-#include <poll.h>
-#include <errno.h>
 #include <string.h>
-#include <unistd.h>
 
-enum { KEY_TIMEOUT_MS = 100, VIEWPORT_MIN_WIDTH = 10, VIEWPORT_MIN_HEIGHT = 4 };
+enum { VIEWPORT_MIN_WIDTH = 10, VIEWPORT_MIN_HEIGHT = 4 };
 
 static Key decode_csi(const char *sequence) {
     static const struct { const char *bytes; Key key; } keys[] = {
@@ -28,56 +25,46 @@ static Key decode_csi(const char *sequence) {
     return KEY_NONE;
 }
 
-Key get_key(void) {
-    enum { INITIAL, ESCAPE, CSI, SS3, IGNORE_CSI };
-    static int state = INITIAL;
-    static char sequence[24];
-    static size_t length;
+Key key_decoder_timeout(KeyDecoder *d) {
+    Key key = d->state == KEY_ESCAPE ? KEY_ESC : KEY_NONE;
+    d->state = KEY_INITIAL;
+    return key;
+}
 
-    for (int i = 0; i < 32; i++) {
-        struct pollfd input = {.fd = STDIN_FILENO, .events = POLLIN};
-        int ready = poll(&input, 1, KEY_TIMEOUT_MS);
-        if (ready < 0 && errno == EINTR) return KEY_NONE;
-        if (ready <= 0 || !(input.revents & POLLIN)) {
-            Key key = state == ESCAPE ? KEY_ESC : KEY_NONE;
-            state = INITIAL;
-            return key;
-        }
-        unsigned char ch;
-        if (read(STDIN_FILENO, &ch, 1) != 1) { state = INITIAL; return KEY_NONE; }
-        if (ch == '\033') { state = ESCAPE; continue; }
-        if (state == INITIAL) {
-            switch (ch) {
-                case '\t': return KEY_TAB;
-                case '\r': case '\n': return KEY_ENTER;
-                case 127: case '\b': return KEY_BACKSPACE;
-                default: return (Key)ch;
-            }
-        }
-        if (state == ESCAPE) {
-            length = 0;
-            if (ch == '[') state = CSI;
-            else if (ch == 'O') state = SS3;
-            else { state = INITIAL; return KEY_NONE; }
-            continue;
-        }
-        if (state == SS3) {
-            state = INITIAL;
-            if (ch == 'Q') return KEY_F2; // xterm F2
-            sequence[0] = (char)ch; sequence[1] = '\0';
-            return decode_csi(sequence);
-        }
-        if (ch >= 0x40 && ch <= 0x7e) {
-            int previous = state;
-            state = INITIAL;
-            if (previous == IGNORE_CSI) return KEY_NONE;
-            sequence[length++] = (char)ch;
-            sequence[length] = '\0';
-            return decode_csi(sequence);
-        }
-        if (ch < 0x20 || ch > 0x3f || length >= sizeof(sequence) - 2) state = IGNORE_CSI;
-        if (state == CSI) sequence[length++] = (char)ch;
+Key key_decoder_feed(KeyDecoder *d, unsigned char ch) {
+    if (ch == '\033') {
+        d->state = KEY_ESCAPE;
+        d->length = 0;
+        return KEY_NONE;
     }
+    if (d->state == KEY_INITIAL) {
+        switch (ch) {
+            case '\t': return KEY_TAB;
+            case '\r': case '\n': return KEY_ENTER;
+            case 127: case '\b': return KEY_BACKSPACE;
+            default: return (Key)ch;
+        }
+    }
+    if (d->state == KEY_ESCAPE) {
+        d->state = ch == '[' ? KEY_CSI : ch == 'O' ? KEY_SS3 : KEY_INITIAL;
+        return KEY_NONE;
+    }
+    if (d->state == KEY_SS3) {
+        d->state = KEY_INITIAL;
+        if (ch == 'Q') return KEY_F2;
+        return decode_csi((char[]){(char)ch, 0});
+    }
+    if (ch >= 0x40 && ch <= 0x7e) {
+        int ignored = d->state == KEY_IGNORE_CSI;
+        d->state = KEY_INITIAL;
+        if (ignored) return KEY_NONE;
+        d->sequence[d->length++] = (char)ch;
+        d->sequence[d->length] = '\0';
+        return decode_csi(d->sequence);
+    }
+    if (ch < 0x20 || ch > 0x3f || d->length >= sizeof(d->sequence) - 2)
+        d->state = KEY_IGNORE_CSI;
+    if (d->state == KEY_CSI) d->sequence[d->length++] = (char)ch;
     return KEY_NONE;
 }
 

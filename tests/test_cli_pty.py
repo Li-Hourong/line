@@ -9,7 +9,7 @@ import termios
 import time
 
 
-def exercise(program):
+def exercise(program, exit_signal=None):
     master, slave = pty.openpty()
     before = termios.tcgetattr(slave)
     termios.tcsetwinsize(slave, (24, 80))
@@ -38,6 +38,12 @@ def exercise(program):
         layout = b"\033[24;70HLAYOUT MODE"
         left = b"\033[24;1H"
         expect(content + hide)
+        if exit_signal:
+            process.send_signal(exit_signal)
+            expect(show)
+            assert process.wait(timeout=2) == 0
+            assert termios.tcgetattr(slave) == before
+            return
         for _ in range(2):
             expect(layout + left + b"Ctrl+N  new viewport" + hide, b"\x0e")
         expect(content + left + b"Enter  content mode" + hide, b"\r")
@@ -56,6 +62,8 @@ def exercise(program):
         resize(16, 50)
         expect(b"\033[16;40HLAYOUT MODE\033[16;1H: \033[16;3Hqrabcdef\033[16;11H" + show)
         expect(b":  cancel" + hide, b":")
+        expect(b": \033[16;3H" + show, b":")
+        expect(b"Esc  cancel" + hide, b"\033")
         expect(b"Down  move top down" + hide, b"\033[B")
         expect(b"Closed viewport" + hide, b":close\r")
         expect(show, b"\x11")
@@ -71,3 +79,5 @@ def exercise(program):
 
 if __name__ == "__main__":
     exercise(sys.argv[1])
+    exercise(sys.argv[1], signal.SIGINT)
+    exercise(sys.argv[1], signal.SIGTERM)

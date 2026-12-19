@@ -16,13 +16,19 @@ int main(void) {
         KEY_LEFT, KEY_ENTER, KEY_BACKSPACE, KEY_DELETE, KEY_HOME, KEY_END,
         KEY_CTRL_UP, KEY_CTRL_DOWN, KEY_CTRL_RIGHT, KEY_CTRL_LEFT, KEY_NONE,
         KEY_CTRL('S'), (Key)'q', (Key)'R', KEY_CTRL('P'), KEY_ESC};
-    int fds[2];
-    assert(pipe(fds) == 0);
-    assert(write(fds[1], bytes, sizeof(bytes) - 1) == (ssize_t)sizeof(bytes) - 1);
-    close(fds[1]);
-    assert(dup2(fds[0], STDIN_FILENO) == STDIN_FILENO);
-    close(fds[0]);
-    for (size_t i = 0; i < sizeof(expected) / sizeof(*expected); i++) assert(get_key() == expected[i]);
-    assert(get_key() == KEY_NONE);
+    KeyDecoder decoder = {0};
+    size_t count = 0;
+    for (size_t i = 0; i < sizeof(bytes) - 1; i++) {
+        Key key = key_decoder_feed(&decoder, (unsigned char)bytes[i]);
+        if (decoder.state != KEY_INITIAL) continue;
+        assert(count < sizeof(expected) / sizeof(*expected));
+        assert(key == expected[count++]);
+    }
+    if (decoder.state != KEY_INITIAL) {
+        assert(count < sizeof(expected) / sizeof(*expected));
+        assert(key_decoder_timeout(&decoder) == expected[count++]);
+    }
+    assert(count == sizeof(expected) / sizeof(*expected));
+    assert(key_decoder_timeout(&decoder) == KEY_NONE);
 }
 

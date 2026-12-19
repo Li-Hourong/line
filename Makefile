@@ -22,12 +22,16 @@ BUILD_DIR := build/$(MODE)
 PROGRAM := $(BUILD_DIR)/line
 DEMO := $(BUILD_DIR)/viewport-demo
 
+include make/libuv.mk
+include make/libvterm.mk
+
 TUI_SOURCES := src/tui/tui.c
 UI_SOURCES := src/ui/screen.c src/ui/viewport.c src/ui/viewport_list.c src/ui/input.c src/ui/cli.c
 EDITOR_SOURCES := src/editor/buffer.c src/editor/buffer_input.c src/editor/gap_buffer.c
 TUI_OBJECTS := $(patsubst src/%.c,$(BUILD_DIR)/obj/%.o,$(TUI_SOURCES))
 UI_OBJECTS := $(patsubst src/%.c,$(BUILD_DIR)/obj/%.o,$(UI_SOURCES))
 EDITOR_OBJECTS := $(patsubst src/%.c,$(BUILD_DIR)/obj/%.o,$(EDITOR_SOURCES))
+CORE_OBJECTS := $(BUILD_DIR)/obj/core/app.o $(BUILD_DIR)/obj/core/event.o
 MAIN_OBJECT := $(BUILD_DIR)/obj/main.o
 TUI_LIB := $(BUILD_DIR)/lib/libline_tui.a
 UI_LIB := $(BUILD_DIR)/lib/libline_ui.a
@@ -35,13 +39,12 @@ EDITOR_LIB := $(BUILD_DIR)/lib/libline_editor.a
 # 链接顺序按依赖方向：editor 使用 ui 的按键接口和 tui，ui 只依赖 tui。
 LIBRARIES := $(EDITOR_LIB) $(UI_LIB) $(TUI_LIB)
 
-TEST_NAMES := test_tui test_render_primitives test_render_rect test_viewport \
+TEST_NAMES := test_event test_tui test_render_primitives test_render_rect test_viewport \
               test_viewport_list test_decode test_bindings test_cli test_layout_input test_layout_failures \
               test_screen_stack test_screen_resize test_gap_buffer test_input \
               test_utf8 test_tab_render test_buffer_save
 TEST_BINARIES := $(addprefix $(BUILD_DIR)/tests/,$(TEST_NAMES))
 TEST_OBJECTS := $(addsuffix .o,$(TEST_BINARIES))
-TEST_MAIN_OBJECT := $(BUILD_DIR)/tests/main_refresh.o
 
 TUI_TESTS := test_tui test_render_primitives test_render_rect
 UI_TESTS := test_viewport test_viewport_list test_decode test_bindings test_cli test_layout_input test_layout_failures \
@@ -56,7 +59,11 @@ $(addprefix $(BUILD_DIR)/tests/,test_viewport test_cli test_layout_input): TEST_
 $(BUILD_DIR)/tests/test_layout_failures: TEST_WRAPPERS = $(WRAP_TERMINAL) -Wl,--wrap=malloc
 $(BUILD_DIR)/tests/test_screen_stack: TEST_WRAPPERS = $(WRAP_TERMINAL) -Wl,--wrap=write
 $(BUILD_DIR)/tests/test_screen_resize: TEST_WRAPPERS = $(WRAP_TERMINAL) -Wl,--wrap=write -Wl,--wrap=render_screen
-$(BUILD_DIR)/tests/test_screen_resize: $(TEST_MAIN_OBJECT)
+$(BUILD_DIR)/tests/test_screen_resize: TEST_LIBS += $(UV_LIB)
+$(BUILD_DIR)/tests/test_event: $(BUILD_DIR)/obj/core/event.o
+$(BUILD_DIR)/tests/test_event: TEST_LIBS = $(UV_LIB)
+$(BUILD_DIR)/tests/test_event $(BUILD_DIR)/tests/test_screen_resize: LDLIBS += $(UV_LDLIBS)
+$(BUILD_DIR)/tests/test_screen_resize: $(CORE_OBJECTS)
 $(BUILD_DIR)/tests/test_buffer_save: TEST_WRAPPERS = -Wl,--wrap=fwrite -Wl,--wrap=fflush \
     -Wl,--wrap=fclose -Wl,--wrap=fsync -Wl,--wrap=rename
 
@@ -92,11 +99,11 @@ test-pty: $(PROGRAM)
 sanitize:
 	$(MAKE) MODE=sanitize all test
 
-$(PROGRAM): $(MAIN_OBJECT) $(LIBRARIES)
-	$(CC) $(LINK_FLAGS) -o $@ $(MAIN_OBJECT) $(LIBRARIES) $(LDLIBS)
+$(PROGRAM): $(MAIN_OBJECT) $(CORE_OBJECTS) $(LIBRARIES) $(UV_LIB)
+	$(CC) $(LINK_FLAGS) -o $@ $^ $(UV_LDLIBS) $(LDLIBS)
 
-$(DEMO): $(MAIN_OBJECT) $(UI_LIB) $(TUI_LIB)
-	$(CC) $(LINK_FLAGS) -o $@ $(MAIN_OBJECT) $(UI_LIB) $(TUI_LIB) $(LDLIBS)
+$(DEMO): $(MAIN_OBJECT) $(CORE_OBJECTS) $(UI_LIB) $(TUI_LIB) $(UV_LIB)
+	$(CC) $(LINK_FLAGS) -o $@ $^ $(UV_LDLIBS) $(LDLIBS)
 
 $(TUI_LIB): $(TUI_OBJECTS)
 	@mkdir -p $(@D)
@@ -119,10 +126,6 @@ $(BUILD_DIR)/tests/%.o: tests/%.c
 	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) $(INCLUDES) $(COMPILE_FLAGS) -UNDEBUG $(DEPFLAGS) -c $< -o $@
 
-$(TEST_MAIN_OBJECT): src/main.c
-	@mkdir -p $(@D)
-	$(CC) $(CPPFLAGS) $(INCLUDES) $(COMPILE_FLAGS) -Dmain=line_program_main $(DEPFLAGS) -c $< -o $@
-
 .SECONDEXPANSION:
 $(TEST_BINARIES): %: %.o $$(TEST_LIBS)
 	$(CC) $(LINK_FLAGS) $(TEST_WRAPPERS) -o $@ $(filter %.o,$^) $(TEST_LIBS) $(LDLIBS)
@@ -131,4 +134,4 @@ clean:
 	$(RM) -r build/release build/debug build/sanitize
 
 -include $(MAIN_OBJECT:.o=.d) $(TUI_OBJECTS:.o=.d) $(UI_OBJECTS:.o=.d) \
-         $(EDITOR_OBJECTS:.o=.d) $(TEST_OBJECTS:.o=.d) $(TEST_MAIN_OBJECT:.o=.d)
+         $(EDITOR_OBJECTS:.o=.d) $(TEST_OBJECTS:.o=.d) $(CORE_OBJECTS:.o=.d)

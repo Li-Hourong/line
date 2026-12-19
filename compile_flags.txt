@@ -1,5 +1,6 @@
 -xc
 -std=c11
 -Isrc
+-Ithird_party/libuv/include
 -Wall
 -Wextra

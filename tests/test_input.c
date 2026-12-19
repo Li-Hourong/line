@@ -102,15 +102,20 @@ static void test_keys(void) {
         KEY_BACKSPACE, KEY_BACKSPACE, KEY_DELETE, KEY_UP, KEY_LEFT,
         KEY_HOME, KEY_END, KEY_CTRL_UP, KEY_CTRL('S')
     };
-    int fds[2];
-    assert(pipe(fds) == 0);
-    assert(write(fds[1], input, sizeof(input) - 1) == sizeof(input) - 1);
-    close(fds[1]);
-    assert(dup2(fds[0], STDIN_FILENO) == STDIN_FILENO);
-    close(fds[0]);
-    for (size_t i = 0; i < sizeof(expected) / sizeof(*expected); i++)
-        assert(get_key() == expected[i]);
-    assert(get_key() == KEY_NONE);
+    KeyDecoder decoder = {0};
+    size_t count = 0;
+    for (size_t i = 0; i < sizeof(input) - 1; i++) {
+        Key key = key_decoder_feed(&decoder, (unsigned char)input[i]);
+        if (decoder.state != KEY_INITIAL) continue;
+        assert(count < sizeof(expected) / sizeof(*expected));
+        assert(key == expected[count++]);
+    }
+    if (decoder.state != KEY_INITIAL) {
+        assert(count < sizeof(expected) / sizeof(*expected));
+        assert(key_decoder_timeout(&decoder) == expected[count++]);
+    }
+    assert(count == sizeof(expected) / sizeof(*expected));
+    assert(key_decoder_timeout(&decoder) == KEY_NONE);
 }
 
 static void test_tab(void) {

@@ -2,7 +2,8 @@
 
 ```text
 src/
-  main.c                 程序入口、终端生命周期和主循环
+  main.c                 程序入口
+  core/                  终端生命周期、libuv 事件循环和重绘调度
   config.h               编译期配置
   common.h               公共定义预留
   tui/                   底层终端绘制，不依赖 ui 或 editor
@@ -19,8 +20,21 @@ build/                   各模式的对象文件、模块静态库、可执行�
 UI 层不包含 editor 的头文件。editor 和未来的 vterm 作为平行的内容模块，
 后续通过统一的 viewport payload 接口接入；目前运行视口布局和底部 CLI。
 
+首次构建需准备 CMake，并运行 `git submodule update --init --recursive`。
+顶层 Makefile 引入 `make/libuv.mk`，通过 CMake 构建并静态链接 libuv。
+`make/libvterm.mk` 直接编译 libvterm v0.3.3，使用仓库中预生成的编码表，普通构建无需 Perl 或 libtool。
+升级 libvterm 后，维护者需安装 Perl 并运行 `make regen-libvterm`，
+检查 `generated/libvterm/encoding/` 下的变更，随子模块版本一起提交。
+虚拟终端接入前，libvterm 按需单独构建。两个库的产物都放在 `build/<模式>/third_party/` 下。
+
+模块通过 `core/event.h` 监听 fd、启停定时器并请求重绘，回调在主线程执行。
+取消监听后才可关闭 fd。定时器停止后可以重启，取消监听后句柄失效。
+输入由 core 批量读取，UI 逐字节解码。只有未完成的转义序列才启动 100 ms 定时器。
+
 ```sh
 make                    # release，生成 build/release/line
+make libuv              # 单独构建 libuv.a
+make libvterm           # 单独构建 libvterm.a，可指定 MODE=debug 或 MODE=sanitize
 make debug              # debug，生成 build/debug/line
 make test               # 默认测试 release 模块
 make test-pty           # Linux 伪终端集成测试，需要 Python 3.11+
@@ -322,7 +336,7 @@ Tab 固定插入 `config.h` 中 `config.tab_space` 指定数量的空格（默�
 渲染、横向滚动和光标定位共用显示列计算，不会改写原文件的 Tab。
 光标内部仍保存字节偏移，状态栏列号显示展开后的列位置。
 
-`get_key()` 使用 `1..255` 表示输入字节，方向键、Enter、Backspace、Delete 等
+`key_decoder_feed()` 使用 `1..255` 表示输入字节，方向键、Enter、Backspace、Delete 等
 特殊键从 `256` 开始编号。`handle_buffer_key()` 在实际光标位置调用 gap buffer 编辑接口，
 重建行索引后更新光标、视口并重绘。`check_cur()` 继续只负责光标校正。
 存储与光标内部位置使用字节偏移，左右移动和删除按 UTF-8 码点处理；

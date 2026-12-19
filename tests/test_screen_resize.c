@@ -34,7 +34,7 @@ void __wrap_render_screen(Screen *s) {
     synchronized(s);
     rendered++;
 }
-void refresh(Screen *s);
+void refresh(Screen *s, bool resize);
 
 int main(void) {
     Screen s;
@@ -68,7 +68,7 @@ int main(void) {
     for (int repeat = 0; repeat < 20; repeat++) {
         for (size_t i = 0; i < sizeof(sizes) / sizeof(*sizes); i++) {
             terminal_width = sizes[i][0]; terminal_height = sizes[i][1];
-            refresh(&s);
+            refresh(&s, true);
             synchronized(&s);
             assert(s.focus == nodes[2]);
             assert(nodes[0]->viewport.position.col == 0 && nodes[0]->viewport.size.width == 0.5f);

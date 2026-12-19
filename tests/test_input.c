@@ -96,26 +96,26 @@ static void test_editing(void) {
 }
 
 static void test_keys(void) {
-    const char input[] = "a Z\t\r\n\177\b\033[3~\033[A\033OD\033[1~\033[4~\033[1;5A\023";
+    const char input[] = "中a Z\t\r\n\177\b\033[3~\033[A\033OD\033[1~\033[4~\033[1;5A\023";
     const Key expected[] = {
-        (Key)'a', (Key)' ', (Key)'Z', KEY_TAB, KEY_ENTER, KEY_ENTER,
+        (Key)0xe4, (Key)0xb8, (Key)0xad, (Key)'a', (Key)' ', (Key)'Z', KEY_TAB, KEY_ENTER, KEY_ENTER,
         KEY_BACKSPACE, KEY_BACKSPACE, KEY_DELETE, KEY_UP, KEY_LEFT,
         KEY_HOME, KEY_END, KEY_CTRL_UP, KEY_CTRL('S')
     };
     KeyDecoder decoder = {0};
-    size_t count = 0;
+    size_t count = 0, offset = 0;
     for (size_t i = 0; i < sizeof(input) - 1; i++) {
-        Key key = key_decoder_feed(&decoder, (unsigned char)input[i]);
-        if (decoder.state != KEY_INITIAL) continue;
+        KeyEvent event = key_decoder_feed(&decoder, (unsigned char)input[i]);
+        if (event.key == KEY_NONE) continue;
         assert(count < sizeof(expected) / sizeof(*expected));
-        assert(key == expected[count++]);
-    }
-    if (decoder.state != KEY_INITIAL) {
-        assert(count < sizeof(expected) / sizeof(*expected));
-        assert(key_decoder_timeout(&decoder) == expected[count++]);
+        assert(event.key == expected[count++]);
+        assert(event.length == i + 1 - offset);
+        assert(!memcmp(event.bytes, input + offset, event.length));
+        offset += event.length;
     }
     assert(count == sizeof(expected) / sizeof(*expected));
-    assert(key_decoder_timeout(&decoder) == KEY_NONE);
+    assert(offset == sizeof(input) - 1);
+    assert(key_decoder_timeout(&decoder).key == KEY_NONE);
 }
 
 static void test_tab(void) {

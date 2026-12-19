@@ -11,13 +11,14 @@ typedef struct viewport {
     size_t base_height; // 工作区行数，不包含最后一行命令行
     Payload payload; // 唯一所有者，空视口为 {0}
     bool resize_failed;
+    bool layout_dirty; // 位置、边框或内容绑定变化后重建堆叠画面
 } Viewport;
 
 PayloadArea viewport_get_area(const Viewport *v);
 // 成功转移所有权并清空 *payload；失败保留调用方所有权，已有内容返回 EBUSY。
 int viewport_bind_payload(Viewport *v, Payload *payload);
 void viewport_destroy_payload(Viewport *v);
-PayloadResult viewport_handle_key(Viewport *v, Key key);
+PayloadResult viewport_handle_key(Viewport *v, const KeyEvent *event);
 void viewport_get_cursor(const Viewport *v, Cursor *cursor);
 
 // 前置条件：v 非空；基准尺寸不超过 INT_MAX，零尺寸合法（暂停绘制）。

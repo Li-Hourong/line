@@ -10,7 +10,12 @@ int main(void) {
     assert(!lookup_binding(CTX_CONTENT, 'q'));
     assert(lookup_binding(CTX_LAYOUT, KEY_LEFT)->action == ACT_LEFT);
     assert(lookup_binding(CTX_CLI, KEY_LEFT)->action == ACT_PREV);
-    assert(lookup_binding(CTX_CLI, KEY_CTRL('Q'))->action == ACT_QUIT);
+    b = lookup_binding(CTX_LAYOUT, KEY_CTRL('Q'));
+    assert(b && b->action == ACT_CLOSE && !strcmp(b->hint, "close viewport"));
+    assert(lookup_binding(CTX_CONTENT, KEY_CTRL('Q')) == b);
+    assert(!lookup_binding(CTX_CLI, KEY_CTRL('Q')));
+    assert(!lookup_binding(CTX_LAYOUT, 'q') && !lookup_binding(CTX_LAYOUT, 'Q'));
+    assert(!lookup_binding(CTX_CONTENT, 'Q') && !lookup_binding(CTX_CONTENT, KEY_F2));
     assert(lookup_binding(CTX_CONTENT, KEY_CTRL('P'))->action == ACT_LAYOUT);
     assert(!lookup_binding(CTX_CONTENT, ':'));
     assert(lookup_binding(CTX_LAYOUT, ':')->action == ACT_COMMAND);

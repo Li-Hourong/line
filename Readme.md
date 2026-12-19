@@ -9,7 +9,7 @@ src/
   tui/                   底层终端绘制，不依赖 ui 或 editor
   ui/                    Screen、Viewport、双向链表、键盘输入；鼠标输入后续加入
   editor/                Buffer、GapBuffer、文档编辑输入
-  vterm/                 虚拟终端 payload 预留模块
+  vterm/                 虚拟终端 Payload、PTY 会话和 libvterm 渲染
 tests/                   测试源码
 build/                   各模式的对象文件、模块静态库、可执行文件和测试日志
 .vscode/                 调试、构建和头文件搜索配置
@@ -17,19 +17,22 @@ build/                   各模式的对象文件、模块静态库、可执行�
 
 跨模块包含使用以 `src/` 为根的路径，例如 `"tui/tui.h"`、`"ui/screen.h"`；
 同模块内部可使用 `"viewport.h"` 等短路径。Makefile 统一设置 `-Isrc`。
-UI 层不包含 editor 的头文件。editor 和未来的 vterm 作为平行的内容模块，
-通过统一的 viewport payload 接口接入。主程序目前尚未注册具体的内容工厂。
+UI 层不包含 editor 的头文件。editor 和 vterm 作为平行的内容模块，
+通过统一的 viewport payload 接口接入。主程序已注册 vterm 工厂。
 
 首次构建需准备 CMake，并运行 `git submodule update --init --recursive`。
 顶层 Makefile 引入 `make/libuv.mk`，通过 CMake 构建并静态链接 libuv。
 `make/libvterm.mk` 直接编译 libvterm v0.3.3，使用仓库中预生成的编码表，普通构建无需 Perl 或 libtool。
 升级 libvterm 后，维护者需安装 Perl 并运行 `make regen-libvterm`，
 检查 `generated/libvterm/encoding/` 下的变更，随子模块版本一起提交。
-虚拟终端接入前，libvterm 按需单独构建。两个库的产物都放在 `build/<模式>/third_party/` 下。
+主程序自动构建并链接 libvterm。两个库的产物都放在 `build/<模式>/third_party/` 下。
 
 模块通过 `core/event.h` 监听 fd、启停定时器并请求重绘，回调在主线程执行。
 取消监听后才可关闭 fd。定时器停止后可以重启，取消监听后句柄失效。
 输入由 core 批量读取，UI 逐字节解码。只有未完成的转义序列才启动 100 ms 定时器。
+`KeyEvent` 同时携带语义按键和带长度的原始字节。单独 Esc 超时后成为 `KEY_ESC`，
+NUL、未知序列和超时的残缺序列以 `KEY_UNKNOWN` 交付，超长序列分片交付。
+原始字节由解码器持有，异步使用前须在本次同步分发中复制。
 
 ```sh
 make                    # release，生成 build/release/line
@@ -47,7 +50,7 @@ make clean              # 清理上述三种构建模式的产物
 支持 `make -j4` 并行构建；头文件依赖由编译器的 `-MMD -MP` 自动跟踪。
 三个模式的对象文件和静态库相互隔离，测试自身始终启用断言。
 `tui`、`ui`、`editor` 分别生成 `libline_tui.a`、`libline_ui.a`、`libline_editor.a`。
-`vterm` 暂无源码，不生成库。测试日志位于 `build/<模式>/tests/*.log`，失败时会显示日志。
+`vterm` 生成 `libline_vterm.a`，与第三方库 `libvterm.a` 分开。测试日志位于 `build/<模式>/tests/*.log`，失败时会显示日志。
 sanitizer 默认设置 `ASAN_OPTIONS=detect_leaks=0`，便于受限调试环境运行；
 支持的平台可用 `ASAN_OPTIONS=detect_leaks=1 make sanitize` 开启泄漏检测。
 
@@ -201,8 +204,13 @@ if (n >= 0) write(STDOUT_FILENO, command, (size_t)n);
 基准宽高为 0 时保留比例并暂停相应区域的绘制，工作区恢复后可重新换算。
 screen 只为命令行预留最后一行，
 并通过 `screen_resize(s)` 将新尺寸同步给所有已登记的视口。
-`screen_init()` 和 `refresh()` 都调用它；SIGWINCH 只设置标志，由主循环调用
-`refresh()` 完成尺寸同步、清屏和重绘。
+初始化和 SIGWINCH 触发尺寸同步。布局或堆叠变化时重建完整画面。
+平时 vterm 通过 libvterm 的 damage 回调记录变化行区间，Screen 只提交变化区和
+必要的上层遮挡窗口，底栏内容未变时跳过。每帧合并写出，成功后调用可选的
+`presented` 确认更新。没有 `render_damage` 的 Payload 仍按完整视口绘制。
+空闲后的刷新立即执行，连续请求按 16 ms 间隔合并。
+
+详见[渲染性能记录与后续优化路线](PERFORMANCE.md)，其中包含实测数据和复测脚本。
 
 ## 视口堆叠链表
 
@@ -271,15 +279,15 @@ make
 | Enter | 进入内容模式（当前仅占位，不加载文件或运行终端） |
 | `:` | 开始输入命令 |
 | R / r | 清空所有视口，回到初始空布局 |
-| Q / q | 在布局模式退出 |
 
 **Shift+Tab** 在所有模式下都可用。单按切回上一个使用的视口，连续按时按最近使用顺序循环。
 终端通常不报告 Shift 松开事件，因此相邻两次按键间隔达到 750 毫秒或按下其他键就结束本轮切换。
 可在 `src/config.h` 中调整 `ACT_RECENT` 的毫秒参数。切换保留当前模式、命令文本和光标，
 提交命令时以切换后的焦点为准。
 
-**Ctrl+N**、**Ctrl+P**、**Ctrl+Q** 在两种模式下均有效。
-内容模式下的方向键和 Tab 不再调整窗口或切换焦点，后续可交给文件或终端内容。
+布局和内容模式下，**Ctrl+Q** 关闭焦点视口并聚焦下一层。关闭最后一个视口后回到空布局，再按无操作。
+q、Q 和 F2 在布局模式下无操作，内容模式下交给焦点视口。
+要退出 line，按 Ctrl+P 进入布局模式，输入 `:exit` 或 `:quit` 并回车。
 每次边界调整移动 1 行或 1 列，手动收缩限制为 10 列、4 行，没有固定窗口数量上限。
 工作区不足 10×4 时暂停新建和边界调整；初始窗口会在工作区内满足该最小尺寸。
 
@@ -293,7 +301,7 @@ make
 Backspace / Delete 删除前后字符。按 Enter 提交，按 `:` 或 Esc 放弃输入。
 取消或提交普通命令后仍在布局模式，可立即用方向键调整视口，再按 Enter 返回内容模式。
 例如按 Ctrl+P，输入 `:help`，按 Enter 查看帮助。冒号用于取消，不能作为参数输入。
-输入期间 Ctrl+Q 可退出，Ctrl+N 和 Ctrl+P 不生效，q 和 r 作为普通文本输入。
+输入命令期间 Ctrl+N、Ctrl+P、Ctrl+Q 和 F2 均无操作，q 和 Q 作为普通文本输入。
 运行期间外层终端关闭 ISIG，Ctrl+C、Ctrl+Z 和 Ctrl+\ 作为控制字节进入按键路由。
 外部发送的 SIGINT 和 SIGTERM 仍会触发正常退出并恢复原有终端设置。
 
@@ -306,12 +314,16 @@ Backspace / Delete 删除前后字符。按 Enter 提交，按 `:` 或 Esc 放�
 | `help` | 显示命令用法 |
 | `new` | 同 Ctrl+N，创建并聚焦新视口，进入布局模式 |
 | `close` | 关闭当前视口，聚焦下一层；关闭最后一个后回到空布局 |
-| `quit` | 退出程序 |
+| `quit` / `exit` | 退出 line，无需焦点，不接受参数 |
 | `open <type> [args]` | 请求在当前视口打开内容，需要已有焦点 |
 
-装配层可设置 `screen.cli.open`，接收目标视口、类型和剩余参数字符串。
-返回 `OPEN_CONTENT` 进入内容模式，`OPEN_OK` 保持模式。当前未注册具体类型，
-`open` 会显示 `Payload type unavailable`。
+按 Ctrl+N 创建视口，输入 `:open vterm` 并回车即可启动交互式 Shell。
+可用 `:open vterm /bin/sh` 指定可执行文件路径，参数整体作为路径处理。
+已有内容的视口拒绝覆盖。Shell 中的 `exit` 结束该会话并保留最后一屏，
+Ctrl+Q 关闭视口。按 Ctrl+P 回到布局模式后，`:exit` 退出 line。
+
+装配层设置 `screen.cli.open` 和借用的 `open_context`。回调接收上下文、目标视口、
+类型和剩余参数，返回 `OPEN_CONTENT` 进入内容模式，`OPEN_OK` 保持模式。
 
 ### 修改快捷键
 
@@ -323,7 +335,9 @@ Backspace / Delete 删除前后字符。按 Enter 提交，按 `:` 或 Esc 放�
 
 CLI 中显式绑定的字符优先，其余可打印字符作为文本输入。其余按键先查当前范围（`CTX_LAYOUT`、`CTX_CONTENT` 或
 `CTX_CLI`），布局和内容模式再查 `CTX_VIEW`，最后查 `CTX_GLOBAL`。
-相同范围内重复绑定取第一条。内容模式未匹配的按键交给焦点视口的 payload。
+相同范围内重复绑定取第一条。宿主已匹配的动作即使无效果也不会转发。
+内容模式未匹配的按键交给焦点视口的 Payload，包括输入 `exit` 和回车。
+将某项绑定从 `CTX_VIEW` 改为 `CTX_LAYOUT` 可在内容模式下让出该按键。
 
 `input.c/.h` 负责统一按键解码及 screen 布局操作，`handle_key()` 返回是否需要重绘或退出，
 由 main 处理输出和生命周期。`buffer_input.c/.h` 保留文档编辑，入口为 `handle_buffer_key()`。

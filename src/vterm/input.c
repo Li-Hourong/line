@@ -1,19 +1,23 @@
 #include "internal.h"
 #include <errno.h>
 
-PayloadResult terminal_key(void *data, Key key) {
+PayloadResult terminal_key(void *data, const KeyEvent *event) {
     Terminal *t = data;
     if (!t->vt || !t->io.watch || !t->io.session.pid) return PAYLOAD_NONE;
-    if (key > 0 && key <= 255) {
-        // 宿主已按字节解码，UTF-8 序列与控制字节原样发送。
-        char byte = (char)key;
-        return terminal_io_send(&t->io, &byte, 1) < 0 ? PAYLOAD_ERROR : PAYLOAD_NONE;
+    Key key = event->key;
+    // LF 和 BS 在 UI 中与 CR 和 DEL 共用键名，子终端仍需收到原始字节。
+    // CR 交给 libvterm，尊重内层的换行模式。
+    if (key == KEY_UNKNOWN || (key > KEY_NONE && key <= 255) ||
+        key == KEY_BACKSPACE ||
+        (key == KEY_ENTER && event->length == 1 && event->bytes[0] == '\n')) {
+        return terminal_io_send(&t->io, (const char *)event->bytes, event->length) < 0
+            ? PAYLOAD_ERROR : PAYLOAD_NONE;
     }
     static const VTermKey keys[] = {
         [KEY_UP - KEY_UP] = VTERM_KEY_UP, [KEY_DOWN - KEY_UP] = VTERM_KEY_DOWN,
         [KEY_LEFT - KEY_UP] = VTERM_KEY_LEFT, [KEY_RIGHT - KEY_UP] = VTERM_KEY_RIGHT,
         [KEY_HOME - KEY_UP] = VTERM_KEY_HOME, [KEY_END - KEY_UP] = VTERM_KEY_END,
-        [KEY_ENTER - KEY_UP] = VTERM_KEY_ENTER, [KEY_BACKSPACE - KEY_UP] = VTERM_KEY_BACKSPACE,
+        [KEY_ENTER - KEY_UP] = VTERM_KEY_ENTER,
         [KEY_DELETE - KEY_UP] = VTERM_KEY_DEL, [KEY_TAB - KEY_UP] = VTERM_KEY_TAB,
         [KEY_ESC - KEY_UP] = VTERM_KEY_ESCAPE, [KEY_F2 - KEY_UP] = VTERM_KEY_FUNCTION(2),
     };

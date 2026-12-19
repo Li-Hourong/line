@@ -40,23 +40,25 @@ int viewport_bind_payload(Viewport *v, Payload *payload) {
     PayloadArea area = viewport_get_area(v);
     if (ops->resize && ops->resize(payload->data, area.rows, area.cols) < 0)
         return -1;
+    v->layout_dirty = true;
     v->payload = *payload;
     *payload = (Payload){0};
     return 0;
 }
 
 void viewport_destroy_payload(Viewport *v) {
+    v->layout_dirty = true;
     Payload p = v->payload;
     v->payload = (Payload){0};
     v->resize_failed = false;
     if (p.ops) p.ops->destroy(p.data);
 }
 
-PayloadResult viewport_handle_key(Viewport *v, Key key) {
+PayloadResult viewport_handle_key(Viewport *v, const KeyEvent *event) {
     const Payload *p = &v->payload;
-    if (!p->ops || !p->ops->handle_key || key == KEY_NONE) return PAYLOAD_NONE;
+    if (!p->ops || !p->ops->handle_key || event->key == KEY_NONE) return PAYLOAD_NONE;
     if (v->resize_failed) { errno = EIO; return PAYLOAD_ERROR; }
-    return p->ops->handle_key(p->data, key);
+    return p->ops->handle_key(p->data, event);
 }
 
 void viewport_get_cursor(const Viewport *v, Cursor *cursor) {
@@ -76,6 +78,7 @@ void viewport_get_cursor(const Viewport *v, Cursor *cursor) {
 int viewport_update_rect(Viewport *v, size_t base_width, size_t base_height) {
     assert(v != NULL);
     assert(base_width <= INT_MAX && base_height <= INT_MAX);
+    v->layout_dirty = true;
     PayloadArea old = viewport_get_area(v);
     double right_ratio = (double)v->position.col + v->size.width;
     double bottom_ratio = (double)v->position.row + v->size.height;

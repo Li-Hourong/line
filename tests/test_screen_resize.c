@@ -6,16 +6,9 @@
 #include <sys/types.h>
 
 static int terminal_width = 100, terminal_height = 41;
-static int cleared, rendered;
+static int rendered;
 int __wrap_get_terminal_width(void) { return terminal_width; }
 int __wrap_get_terminal_height(void) { return terminal_height; }
-
-ssize_t __wrap_write(int fd, const void *bytes, size_t length) {
-    (void)fd;
-    assert(length == 4 && memcmp(bytes, "\033[2J", 4) == 0);
-    cleared++;
-    return (ssize_t)length;
-}
 
 static void synchronized(Screen *s) {
     assert(s->workspace_width == (terminal_width > 0 ? (size_t)terminal_width : 0));
@@ -30,7 +23,7 @@ static void synchronized(Screen *s) {
 
 // 隔离尚在迁移的绘制实现，验证真正的 refresh() 在重绘前完成尺寸同步。
 void __wrap_render_screen(Screen *s) {
-    assert(cleared == rendered + 1);
+
     synchronized(s);
     rendered++;
 }
@@ -77,7 +70,7 @@ int main(void) {
             assert(nodes[2]->viewport.rect.style.border_color.b == 3);
         }
     }
-    assert(rendered == 120 && cleared == rendered);
+    assert(rendered == 120);
     assert(nodes[2]->viewport.rect.position.row == 11 && nodes[2]->viewport.rect.position.col == 26);
     assert(nodes[2]->viewport.rect.width == 50 && nodes[2]->viewport.rect.height == 20);
 

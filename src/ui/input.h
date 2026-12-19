@@ -1,5 +1,6 @@
 #ifndef LINE_INPUT_H
 #define LINE_INPUT_H
+#include <stddef.h>
 
 typedef enum Key {
     KEY_NONE,
@@ -21,7 +22,16 @@ typedef enum Key {
     KEY_CTRL_UP, KEY_CTRL_DOWN, KEY_CTRL_LEFT, KEY_CTRL_RIGHT,
     KEY_SHIFT_TAB,
     KEY_F2,
+    KEY_UNKNOWN,
 } Key;
+
+// 同步借用。bytes 可包含 NUL，有效期至同一解码器下次 feed 或 timeout。
+// KEY_NONE 表示无事件。KEY_UNKNOWN 保留无法识别的输入或超长序列分片。
+typedef struct KeyEvent {
+    Key key;
+    const unsigned char *bytes;
+    size_t length;
+} KeyEvent;
 
 #define KEY_CTRL(letter) ((Key)((letter) & 31))
 
@@ -57,17 +67,17 @@ typedef enum InputAction {
 
 struct Screen;
 
-// 零初始化。每次输入一个字节，未完成或未知序列返回 KEY_NONE。
+// 零初始化。一次最多返回一个事件，返回事件后仍可能有待解析的输入。
 typedef struct KeyDecoder {
-    enum { KEY_INITIAL, KEY_ESCAPE, KEY_CSI, KEY_SS3, KEY_IGNORE_CSI } state;
-    char sequence[24];
-    unsigned length;
+    enum { KEY_INITIAL, KEY_ESCAPE, KEY_CSI, KEY_SS3, KEY_FRAGMENT } state;
+    unsigned char sequence[24];
+    size_t length;
 } KeyDecoder;
 
-Key key_decoder_feed(KeyDecoder *decoder, unsigned char byte);
-Key key_decoder_timeout(KeyDecoder *decoder);
+KeyEvent key_decoder_feed(KeyDecoder *decoder, unsigned char byte);
+KeyEvent key_decoder_timeout(KeyDecoder *decoder);
 const Binding *lookup_binding(Context context, Key key);
 InputAction run_action(struct Screen *screen, Action action, int arg);
-InputAction handle_key(Key key, struct Screen *screen);
+InputAction handle_key(const KeyEvent *event, struct Screen *screen);
 
 #endif

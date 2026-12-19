@@ -53,7 +53,7 @@ static const Config config = {
 // ACT_RECENT 参数为连续切换间隔（毫秒）。
 // 同一范围内按表序匹配。逐格调整边界用 ±1，贴边和移动用 DIR_*。
 static const Binding bindings[] = {
-    {CTX_GLOBAL, KEY_CTRL('Q'), ACT_QUIT, 0, "quit"},
+    {CTX_VIEW, KEY_CTRL('Q'), ACT_CLOSE, 0, "close viewport"},
     {CTX_VIEW, KEY_CTRL('P'), ACT_LAYOUT, 0, "layout mode"},
     {CTX_VIEW, KEY_CTRL('N'), ACT_NEW, 0, "new viewport"},
     {CTX_LAYOUT, ':', ACT_COMMAND, 0, "command"},
@@ -79,8 +79,6 @@ static const Binding bindings[] = {
     {CTX_LAYOUT, KEY_CTRL('F'), ACT_FULLSCREEN, 0, "fullscreen viewport"},
     {CTX_LAYOUT, 'r', ACT_CLEAR, 0, "clear viewports"},
     {CTX_LAYOUT, 'R', ACT_CLEAR, 0, "clear viewports"},
-    {CTX_LAYOUT, 'q', ACT_QUIT, 0, "quit"},
-    {CTX_LAYOUT, 'Q', ACT_QUIT, 0, "quit"},
     {CTX_CLI, ':', ACT_CANCEL, 0, "cancel"},
     {CTX_CLI, KEY_ESC, ACT_CANCEL, 0, "cancel"},
     {CTX_CLI, KEY_ENTER, ACT_SUBMIT, 0, "submit"},

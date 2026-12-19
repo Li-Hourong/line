@@ -17,7 +17,19 @@ static int property(VTermProp prop, VTermValue *value, void *data) {
     return 1;
 }
 
-static const VTermScreenCallbacks callbacks = {.settermprop = property};
+static int damage(VTermRect rect, void *data) {
+    Terminal *t = data;
+    if (!t->dirty_end || rect.start_row < t->dirty_start) t->dirty_start = rect.start_row;
+    if (rect.end_row > t->dirty_end) t->dirty_end = rect.end_row;
+    return 1;
+}
+
+static void presented(void *data) {
+    Terminal *t = data;
+    t->dirty_start = t->dirty_end = 0;
+}
+
+static const VTermScreenCallbacks callbacks = {.settermprop = property, .damage = damage};
 
 // libvterm 的查询应答与特殊键编码共用同一个 PTY 写队列。
 static void reply(const char *bytes, size_t len, void *data) {
@@ -60,6 +72,7 @@ static int resize_terminal(void *data, size_t rows, size_t cols) {
         t->state = vterm_obtain_state(t->vt);
         t->screen = vterm_obtain_screen(t->vt);
         vterm_screen_set_callbacks(t->screen, &callbacks, t);
+        vterm_screen_set_damage_merge(t->screen, VTERM_DAMAGE_ROW);
         vterm_screen_enable_altscreen(t->screen, 1);
         vterm_screen_reset(t->screen, 1);
         vterm_output_set_callback(t->vt, reply, t);
@@ -99,6 +112,7 @@ static void destroy(void *data) {
 }
 
 static const PayloadOps ops = {
+    .render_damage = terminal_render_damage, .presented = presented,
     .resize = resize_terminal, .handle_key = terminal_key, .render = terminal_render,
     .get_cursor = cursor, .destroy = destroy,
 };

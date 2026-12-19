@@ -32,7 +32,8 @@ typedef struct PayloadOps {
     int (*resize)(void *data, size_t rows, size_t cols);
 
     // 可选。仅处理内容输入、更新状态；输出及错误提示由 UI 统一处理。
-    PayloadResult (*handle_key)(void *data, Key key);
+    // event 和 bytes 仅供同步借用，异步处理须按 length 复制（可包含 NUL）。
+    PayloadResult (*handle_key)(void *data, const KeyEvent *event);
 
     // 可选。只查询状态，不调用终端输出函数，不改变实例。
     // 需要显示时填入 Cursor，position 为 area 内的终端绝对坐标。
@@ -42,6 +43,11 @@ typedef struct PayloadOps {
 
     // 必需。释放实例拥有的资源；由拥有者恰好调用一次，不操作 viewport/screen。
     void (*destroy)(void *data);
+    // 可选。只追加变化区域（含擦除），无变化返回 n。与 render 一样允许重试。
+    int (*render_damage)(const void *data, const PayloadArea *area,
+                         char *buf, int n, size_t cap);
+    // 完整帧写出后才确认变化，避免容量不足或短写丢失更新。
+    void (*presented)(void *data);
 } PayloadOps;
 
 // ops == NULL 表示空内容，此时 data 也应为 NULL。

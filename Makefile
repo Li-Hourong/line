@@ -31,6 +31,9 @@ EDITOR_SOURCES := src/editor/buffer.c src/editor/buffer_input.c src/editor/gap_b
 TUI_OBJECTS := $(patsubst src/%.c,$(BUILD_DIR)/obj/%.o,$(TUI_SOURCES))
 UI_OBJECTS := $(patsubst src/%.c,$(BUILD_DIR)/obj/%.o,$(UI_SOURCES))
 EDITOR_OBJECTS := $(patsubst src/%.c,$(BUILD_DIR)/obj/%.o,$(EDITOR_SOURCES))
+TERMINAL_SOURCES := src/vterm/terminal.c src/vterm/input.c src/vterm/render.c src/vterm/io.c src/vterm/session.c
+TERMINAL_OBJECTS := $(patsubst src/%.c,$(BUILD_DIR)/obj/%.o,$(TERMINAL_SOURCES))
+TERMINAL_LIB := $(BUILD_DIR)/lib/libline_vterm.a
 CORE_OBJECTS := $(BUILD_DIR)/obj/core/app.o $(BUILD_DIR)/obj/core/event.o
 MAIN_OBJECT := $(BUILD_DIR)/obj/main.o
 TUI_LIB := $(BUILD_DIR)/lib/libline_tui.a
@@ -58,8 +61,9 @@ $(addprefix $(BUILD_DIR)/tests/,$(TUI_TESTS)): TEST_WRAPPERS = -Wl,--wrap=write
 $(addprefix $(BUILD_DIR)/tests/,test_viewport test_cli test_layout_input): TEST_WRAPPERS = $(WRAP_TERMINAL)
 $(BUILD_DIR)/tests/test_layout_failures: TEST_WRAPPERS = $(WRAP_TERMINAL) -Wl,--wrap=malloc
 $(BUILD_DIR)/tests/test_payload $(BUILD_DIR)/tests/test_screen_stack: TEST_WRAPPERS = $(WRAP_TERMINAL) -Wl,--wrap=write
-$(BUILD_DIR)/tests/test_screen_resize: TEST_WRAPPERS = $(WRAP_TERMINAL) -Wl,--wrap=write -Wl,--wrap=render_screen
-$(BUILD_DIR)/tests/test_screen_resize: TEST_LIBS += $(UV_LIB)
+$(BUILD_DIR)/tests/test_screen_resize: TEST_WRAPPERS = $(WRAP_TERMINAL) -Wl,--wrap=render_screen
+$(BUILD_DIR)/tests/test_screen_resize: TEST_LIBS = $(UI_LIB) $(TERMINAL_LIB) $(TUI_LIB) $(VTERM_LIB) $(UV_LIB)
+$(BUILD_DIR)/tests/test_screen_resize: LDLIBS += -lutil
 $(BUILD_DIR)/tests/test_event: $(BUILD_DIR)/obj/core/event.o
 $(BUILD_DIR)/tests/test_event: TEST_LIBS = $(UV_LIB)
 $(BUILD_DIR)/tests/test_event $(BUILD_DIR)/tests/test_screen_resize: LDLIBS += $(UV_LDLIBS)
@@ -94,16 +98,21 @@ test: $(TEST_BINARIES)
 	done
 
 test-pty: $(PROGRAM)
-	python3 tests/test_cli_pty.py $(PROGRAM)
+	$(TEST_ENV) python3 tests/test_cli_pty.py $(PROGRAM)
+	$(TEST_ENV) python3 tests/test_vterm_pty.py $(PROGRAM)
 
 sanitize:
 	$(MAKE) MODE=sanitize all test
 
-$(PROGRAM): $(MAIN_OBJECT) $(CORE_OBJECTS) $(LIBRARIES) $(UV_LIB)
-	$(CC) $(LINK_FLAGS) -o $@ $^ $(UV_LDLIBS) $(LDLIBS)
+$(PROGRAM): $(MAIN_OBJECT) $(CORE_OBJECTS) $(TERMINAL_LIB) $(LIBRARIES) $(VTERM_LIB) $(UV_LIB)
+	$(CC) $(LINK_FLAGS) -o $@ $^ $(UV_LDLIBS) -lutil $(LDLIBS)
 
-$(DEMO): $(MAIN_OBJECT) $(CORE_OBJECTS) $(UI_LIB) $(TUI_LIB) $(UV_LIB)
-	$(CC) $(LINK_FLAGS) -o $@ $^ $(UV_LDLIBS) $(LDLIBS)
+$(DEMO): $(MAIN_OBJECT) $(CORE_OBJECTS) $(TERMINAL_LIB) $(UI_LIB) $(TUI_LIB) $(VTERM_LIB) $(UV_LIB)
+	$(CC) $(LINK_FLAGS) -o $@ $^ $(UV_LDLIBS) -lutil $(LDLIBS)
+
+$(TERMINAL_LIB): $(TERMINAL_OBJECTS)
+	@mkdir -p $(@D)
+	$(AR) rcs $@ $^
 
 $(TUI_LIB): $(TUI_OBJECTS)
 	@mkdir -p $(@D)
@@ -133,5 +142,5 @@ $(TEST_BINARIES): %: %.o $$(TEST_LIBS)
 clean:
 	$(RM) -r build/release build/debug build/sanitize
 
--include $(MAIN_OBJECT:.o=.d) $(TUI_OBJECTS:.o=.d) $(UI_OBJECTS:.o=.d) \
+-include $(TERMINAL_OBJECTS:.o=.d) $(MAIN_OBJECT:.o=.d) $(TUI_OBJECTS:.o=.d) $(UI_OBJECTS:.o=.d) \
          $(EDITOR_OBJECTS:.o=.d) $(TEST_OBJECTS:.o=.d) $(CORE_OBJECTS:.o=.d)

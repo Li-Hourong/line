@@ -41,15 +41,15 @@ static InputAction submit(Screen *s) {
         char *type = word(&args);
         if (!*type) return message(c, "Usage: open <type> [args]");
         if (!s->focus) return message(c, "No focused viewport");
-        OpenResult result = c->open ? c->open(&s->focus->viewport, type, args) : OPEN_UNAVAILABLE;
+        OpenResult result = c->open ? c->open(c->open_context, &s->focus->viewport, type, args) : OPEN_UNAVAILABLE;
         if (result == OPEN_UNAVAILABLE) return message(c, "Payload type unavailable");
         if (result == OPEN_FAILED) return message(c, "Open failed");
         if (result == OPEN_CONTENT) s->mode = SCREEN_CONTENT;
         return message(c, "Opened payload");
     }
     if (*args) return message(c, "Unexpected arguments");
-    if (!strcmp(cmd, "help")) return message(c, "help | new | close | quit | open <type> [args]");
-    if (!strcmp(cmd, "quit")) return run_action(s, ACT_QUIT, 0);
+    if (!strcmp(cmd, "help")) return message(c, "help | new | close | quit | exit | open <type> [args]");
+    if (!strcmp(cmd, "quit") || !strcmp(cmd, "exit")) return run_action(s, ACT_QUIT, 0);
     Action action;
     if (!strcmp(cmd, "new")) action = ACT_NEW;
     else if (!strcmp(cmd, "close")) action = ACT_CLOSE;

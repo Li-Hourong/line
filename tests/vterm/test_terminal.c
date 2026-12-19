@@ -37,8 +37,14 @@ static void feed(Payload p, const char *s) {
     t->io.output(t->io.data, s, strlen(s));
 }
 
+static void send_event(Payload p, Key k, const unsigned char *bytes, size_t length) {
+    KeyEvent event = {k, bytes, length};
+    assert(p.ops->handle_key(p.data, &event) == PAYLOAD_NONE);
+}
+
 static void key(Payload p, Key k) {
-    assert(p.ops->handle_key(p.data, k) == PAYLOAD_NONE);
+    unsigned char byte = k == KEY_ENTER ? '\r' : (unsigned char)k;
+    send_event(p, k, &byte, 1);
 }
 
 static void command(Payload p, const char *s) {
@@ -90,7 +96,7 @@ static void screen_test(void) {
     render(p, area, out, sizeof(out));
     assert(!strstr(out, "中"));
     feed(p, "\033[?25h\033[2;4H\033[6n\033[?1h");
-    key(p, KEY_UP);
+    send_event(p, KEY_UP, (const unsigned char *)"\033[A", 3);
     key(p, KEY_CTRL('C'));
     const char response[] = "\033[2;4R\033OA\003";
     assert(t->io.pending == sizeof(response) - 1);
@@ -104,6 +110,25 @@ static void screen_test(void) {
     small.cols = 1;
     render(p, small, out, sizeof(out));
     assert(!strstr(out, "中"));
+    p.ops->destroy(p.data);
+}
+
+static void raw_input(void) {
+    Payload p = start();
+    command(p, "stty raw -echo; printf 'ready%s' OK; head -c14 | od -An -tx1; exit");
+    wait_for(p, "readyOK");
+    unsigned char bytes[] = {0, 27, 'j', 27, '[', '1', '5', '~', 10, 8, 127, 13};
+    send_event(p, KEY_UNKNOWN, bytes, 1);
+    send_event(p, KEY_UNKNOWN, bytes + 1, 2);
+    send_event(p, KEY_UNKNOWN, bytes + 3, 5);
+    send_event(p, KEY_ENTER, bytes + 8, 1);
+    send_event(p, KEY_BACKSPACE, bytes + 9, 1);
+    send_event(p, KEY_BACKSPACE, bytes + 10, 1);
+    feed(p, "\033[20h");
+    send_event(p, KEY_ENTER, bytes + 11, 1);
+    key(p, KEY_CTRL('C'));
+    memset(bytes, 0xff, sizeof(bytes)); // 模拟解码器在异步写入前复用缓冲区
+    wait_for(p, "00 1b 6a 1b 5b 31 35 7e 0a 08 7f 0d 0a 03");
     p.ops->destroy(p.data);
 }
 
@@ -161,6 +186,7 @@ int main(void) {
     assert(bad.ops->resize(bad.data, 5, 20) == -1 && errno == ENOENT);
     bad.ops->destroy(bad.data);
     screen_test();
+    raw_input();
     query();
     shells();
     event_unwatch(guard);

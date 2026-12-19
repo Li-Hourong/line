@@ -17,6 +17,12 @@ typedef struct Screen{
     size_t workspace_height;
     int terminal_height;
     CLI cli;
+    bool rebuild;
+    char *frame; // 各帧复用的终端命令缓冲区
+    size_t frame_cap;
+    char footer[sizeof(((CLI *)0)->text) + sizeof(((CLI *)0)->message) + 128];
+    size_t footer_len;
+    Cursor last_cursor;
 } Screen;
 
 void screen_init(Screen* s);

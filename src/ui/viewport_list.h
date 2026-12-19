@@ -7,6 +7,7 @@ typedef struct ViewportList ViewportList;
 
 typedef struct ViewportNode {
     Viewport viewport;
+    bool painted; // 当前帧是否写入此视口
     size_t id; // 创建序号，置顶时不变，用于独立于堆叠顺序的焦点轮换
     struct ViewportNode *prev; // 朝顶层
     struct ViewportNode *next; // 朝底层

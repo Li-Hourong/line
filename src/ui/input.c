@@ -9,8 +9,8 @@
 
 enum { VIEWPORT_MIN_WIDTH = 10, VIEWPORT_MIN_HEIGHT = 4 };
 
-static Key decode_csi(const char *sequence) {
-    static const struct { const char *bytes; Key key; } keys[] = {
+static Key decode_csi(const unsigned char *sequence, size_t length) {
+    static const struct { char bytes[5]; Key key; } keys[] = {
         {"A", KEY_UP}, {"B", KEY_DOWN}, {"C", KEY_RIGHT}, {"D", KEY_LEFT},
         {"1;2A", KEY_SHIFT_UP}, {"1;2B", KEY_SHIFT_DOWN},
         {"1;2C", KEY_SHIFT_RIGHT}, {"1;2D", KEY_SHIFT_LEFT},
@@ -20,52 +20,76 @@ static Key decode_csi(const char *sequence) {
         {"H", KEY_HOME}, {"1~", KEY_HOME}, {"7~", KEY_HOME},
         {"F", KEY_END}, {"4~", KEY_END}, {"8~", KEY_END}, {"3~", KEY_DELETE},
     };
-    for (size_t i = 0; i < sizeof(keys) / sizeof(*keys); i++)
-        if (strcmp(sequence, keys[i].bytes) == 0) return keys[i].key;
-    return KEY_NONE;
+    for (size_t i = 0; i < sizeof(keys) / sizeof(*keys); i++) {
+        if (length < sizeof(keys[i].bytes) && keys[i].bytes[length] == 0 &&
+            !memcmp(sequence, keys[i].bytes, length))
+            return keys[i].key;
+    }
+    return KEY_UNKNOWN;
 }
 
-Key key_decoder_timeout(KeyDecoder *d) {
-    Key key = d->state == KEY_ESCAPE ? KEY_ESC : KEY_NONE;
+// 返回的视图指向解码器自身，本次调用不再覆盖 sequence。
+static KeyEvent emit(KeyDecoder *d, Key key) {
+    KeyEvent event = {key, d->sequence, d->length};
+    d->length = 0;
     d->state = KEY_INITIAL;
-    return key;
+    return event;
 }
 
-Key key_decoder_feed(KeyDecoder *d, unsigned char ch) {
+KeyEvent key_decoder_timeout(KeyDecoder *d) {
+    if (d->state == KEY_ESCAPE) {
+        d->sequence[0] = '\033';
+        d->length = 1;
+        return emit(d, KEY_ESC);
+    }
+    if (d->length) return emit(d, KEY_UNKNOWN);
+    d->state = KEY_INITIAL;
+    return (KeyEvent){0};
+}
+
+KeyEvent key_decoder_feed(KeyDecoder *d, unsigned char ch) {
     if (ch == '\033') {
+        // 新 ESC 仅由状态表示，前一个事件仍可借用整个缓冲区。
+        KeyEvent previous = key_decoder_timeout(d);
         d->state = KEY_ESCAPE;
-        d->length = 0;
-        return KEY_NONE;
+        return previous;
     }
     if (d->state == KEY_INITIAL) {
+        d->sequence[d->length++] = ch;
         switch (ch) {
-            case '\t': return KEY_TAB;
-            case '\r': case '\n': return KEY_ENTER;
-            case 127: case '\b': return KEY_BACKSPACE;
-            default: return (Key)ch;
+            case 0: return emit(d, KEY_UNKNOWN);
+            case '\t': return emit(d, KEY_TAB);
+            case '\r': case '\n': return emit(d, KEY_ENTER);
+            case 127: case '\b': return emit(d, KEY_BACKSPACE);
+            default: return emit(d, (Key)ch);
         }
     }
     if (d->state == KEY_ESCAPE) {
-        d->state = ch == '[' ? KEY_CSI : ch == 'O' ? KEY_SS3 : KEY_INITIAL;
-        return KEY_NONE;
+        d->sequence[d->length++] = '\033';
+        d->sequence[d->length++] = ch;
+        if (ch == '[') d->state = KEY_CSI;
+        else if (ch == 'O') d->state = KEY_SS3;
+        else return emit(d, KEY_UNKNOWN);
+        return (KeyEvent){0};
     }
-    if (d->state == KEY_SS3) {
-        d->state = KEY_INITIAL;
-        if (ch == 'Q') return KEY_F2;
-        return decode_csi((char[]){(char)ch, 0});
-    }
+
+    d->sequence[d->length++] = ch;
     if (ch >= 0x40 && ch <= 0x7e) {
-        int ignored = d->state == KEY_IGNORE_CSI;
-        d->state = KEY_INITIAL;
-        if (ignored) return KEY_NONE;
-        d->sequence[d->length++] = (char)ch;
-        d->sequence[d->length] = '\0';
-        return decode_csi(d->sequence);
+        Key key = KEY_UNKNOWN;
+        if (d->state == KEY_CSI)
+            key = decode_csi(d->sequence + 2, d->length - 2);
+        else if (d->state == KEY_SS3 && d->length == 3)
+            key = ch == 'Q' ? KEY_F2 : decode_csi(d->sequence + 2, 1);
+        return emit(d, key);
     }
-    if (ch < 0x20 || ch > 0x3f || d->length >= sizeof(d->sequence) - 2)
-        d->state = KEY_IGNORE_CSI;
-    if (d->state == KEY_CSI) d->sequence[d->length++] = (char)ch;
-    return KEY_NONE;
+    // 无效字节或超长前缀之后，直到终止字节都不能再解释为快捷键。
+    if (ch < 0x20 || ch > 0x3f) d->state = KEY_FRAGMENT;
+    if (d->length == sizeof(d->sequence)) {
+        KeyEvent part = emit(d, KEY_UNKNOWN);
+        d->state = KEY_FRAGMENT;
+        return part;
+    }
+    return (KeyEvent){0};
 }
 
 static InputAction create_viewport(Screen *s) {
@@ -231,8 +255,10 @@ static const char *key_name(Key key, char name[16]) {
     return name;
 }
 
-InputAction handle_key(Key key, Screen *s) {
-    assert(s);
+InputAction handle_key(const KeyEvent *event, Screen *s) {
+    assert(event && s);
+    Key key = event->key;
+    if (key == KEY_NONE) return INPUT_NONE;
     Context context = s->cli.active ? CTX_CLI :
                       s->mode == SCREEN_LAYOUT ? CTX_LAYOUT : CTX_CONTENT;
     const Binding *binding = lookup_binding(context, key);
@@ -243,7 +269,7 @@ InputAction handle_key(Key key, Screen *s) {
         return cli_insert(&s->cli, key);
     if (!binding) {
         if (context != CTX_CONTENT || !s->focus) return INPUT_NONE;
-        PayloadResult result = viewport_handle_key(&s->focus->viewport, key);
+        PayloadResult result = viewport_handle_key(&s->focus->viewport, event);
         if (result == PAYLOAD_ERROR) return INPUT_ERROR;
         return result == PAYLOAD_REDRAW ? INPUT_REDRAW : INPUT_NONE;
     }

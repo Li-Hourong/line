@@ -13,19 +13,20 @@ int __wrap_get_terminal_height(void) { return height; }
 
 ssize_t __wrap_write(int fd, const void *bytes, size_t length) {
     (void)fd;
-    if (writes == count) {
-        char footer[64];
-        int n = snprintf(footer, sizeof(footer), "\033[%d;%zuH%s\033[?25l",
-                         height, width - strlen(mode) + 1, mode);
-        assert(length == (size_t)n && !memcmp(bytes, footer, length));
-        writes++;
-        return length;
+    // 同一帧合并提交，按底层到顶层的顺序检查窗口，再检查底栏。
+    const char *at = bytes, *end = at + length;
+    assert(length > 4 && !memcmp(at, "\033[2J", 4));
+    for (int i = 0; i < count; i++) {
+        char prefix[64];
+        int n = snprintf(prefix, sizeof(prefix), "\033[48;2;%d;0;0m", expected[i]);
+        while (end - at >= n && memcmp(at, prefix, n)) at++;
+        assert(end - at >= n);
+        at += n;
     }
-    assert(writes < count);
-    char prefix[64];
-    int n = snprintf(prefix, sizeof(prefix), "\033[48;2;%d;0;0m", expected[writes]);
-    assert(length >= (size_t)n + 4 && memcmp(bytes, prefix, (size_t)n) == 0);
-    assert(memcmp((const char *)bytes + length - 4, "\033[0m", 4) == 0);
+    char footer[64];
+    int n = snprintf(footer, sizeof(footer), "\033[%d;%zuH%s\033[?25l",
+                     height, width - strlen(mode) + 1, mode);
+    assert(end - at >= n && !memcmp(end - n, footer, n));
     if (large_frame) assert(length > 4096);
     writes++;
     return (ssize_t)length;
@@ -35,7 +36,9 @@ static void frame(Screen *s, const int *values, int length) {
     mode = s->mode == SCREEN_CONTENT ? "CONTENT MODE" : "LAYOUT MODE";
     expected = values; count = length; writes = 0;
     render_screen(s);
-    assert(writes == count + 1);
+    assert(writes == 1);
+    render_screen(s);
+    assert(writes == 1);
 }
 
 int main(void) {
@@ -63,5 +66,6 @@ int main(void) {
     screen_free(&s);
     large_frame = 0;
     frame(&s, NULL, 0);
+    screen_free(&s);
     return 0;
 }

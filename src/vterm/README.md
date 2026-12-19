@@ -59,7 +59,10 @@ int terminal_payload_create(Payload *out, EventLoop *loop, const char *shell_pat
 - 编译 `src/vterm/` 下的 `terminal.c`、`input.c`、`render.c`、`io.c` 和 `session.c`，
   使用 `-Isrc -Ithird_party/libvterm/include`。在模块对象之后链接宿主的 `event.o`、
   `libline_tui.a`、`libvterm.a`、`libuv.a` 和 `-pthread -ldl -lrt -lm -lutil`。
-- libvterm 维护 UTF-8 主屏和备用屏。普通输入字节透传，特殊键按终端模式编码，
+- `handle_key` 同步借用 KeyEvent。普通字节、KEY_UNKNOWN 分片、LF、BS 和 DEL
+  按实际长度复制进发送队列，保留 NUL。CR、方向键等交给 libvterm 按子终端模式编码。
+  输入事件的 bytes 必须包含对应的原始输入，不能只传键名。
+- libvterm 维护 UTF-8 主屏和备用屏，
   查询应答写回所属会话。默认颜色沿用 config。单列时 PTY 上报一列，解析器为双宽字符
   至少保留两列，显示和光标限制在实际区域内。复杂字素簇、历史、鼠标和剪贴板暂缓。
 
@@ -68,4 +71,4 @@ int terminal_payload_create(Payload *out, EventLoop *loop, const char *shell_pat
 Debug、Release 和 ASan/UBSan 下三组测试均通过，当前环境未验证 LeakSanitizer。
 `test_terminal` 通过真实 PTY 检查双会话、后台输出、查询应答、中文输入和 Ctrl+C
 中断前台任务，并用可控输入检查颜色、反色、宽字符、清屏、光标和 ENOSPC 重试。
-尚未在宿主 CLI 联调 `open vterm`、焦点路由或外层信号处理。
+根目录运行 `make test-pty` 验证宿主打开终端、会话切换、Ctrl+C 中断及退出恢复。

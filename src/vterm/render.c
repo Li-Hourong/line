@@ -27,19 +27,23 @@ static int cell_text(const Terminal *t, VTermPos pos, const VTermScreenCell *cel
     return width;
 }
 
-int terminal_render(const void *data, const PayloadArea *area, char *buf, int n, size_t cap) {
+static int render_rows(const Terminal *t, const PayloadArea *area, bool partial,
+                       char *buf, int n, size_t cap) {
     if (n < 0) return n;
-    const Terminal *t = data;
     if (t->paused || !t->vt || !area->rows || !area->cols) return n;
     int rows, cols;
     vterm_get_size(t->vt, &rows, &cols);
     if (area->rows < (size_t)rows) rows = (int)area->rows;
     if (area->cols < (size_t)cols) cols = (int)area->cols;
 
+    int start_row = partial ? t->dirty_start : 0;
+    if (partial && rows > t->dirty_end) rows = t->dirty_end;
+    if (start_row >= rows) return n;
+
     // 同色连续单元合并成一条 TUI 文本命令。所有临时状态只属于本次绘制。
     Color fg = {0}, bg = {0};
     bool first = true;
-    for (int row = 0; row < rows; row++) {
+    for (int row = start_row; row < rows; row++) {
         char run[1024];
         int len = 0;
         POS start = {area->origin.row + row, area->origin.col};
@@ -72,4 +76,12 @@ int terminal_render(const void *data, const PayloadArea *area, char *buf, int n,
         if (n < 0) return n;
     }
     return reset_color(buf, n, cap);
+}
+
+int terminal_render(const void *data, const PayloadArea *area, char *buf, int n, size_t cap) {
+    return render_rows(data, area, false, buf, n, cap);
+}
+
+int terminal_render_damage(const void *data, const PayloadArea *area, char *buf, int n, size_t cap) {
+    return render_rows(data, area, true, buf, n, cap);
 }

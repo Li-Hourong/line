@@ -3,19 +3,23 @@
 #include "event_internal.h"
 #include "config.h"
 #include "ui/screen.h"
+#include "vterm/terminal.h"
+#include <string.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <termios.h>
 #include <unistd.h>
 
-enum { KEY_TIMEOUT_MS = 100 };
+enum { KEY_TIMEOUT_MS = 100, FRAME_INTERVAL_MS = 16 };
 
 typedef struct {
     EventLoop *loop;
     Screen screen;
     KeyDecoder decoder;
-    EventWatcher *key_timer;
+    EventWatcher *key_timer, *frame_timer;
+    uint64_t next_frame;
+    bool frame_pending;
     uv_signal_t signals[3];
     uv_tty_t input;
     char bytes[4096];
@@ -23,17 +27,47 @@ typedef struct {
     int status;
 } App;
 
+static OpenResult open_payload(void *context, Viewport *target,
+                               const char *type, const char *args) {
+    App *app = context;
+    if (strcmp(type, "vterm") != 0) return OPEN_UNAVAILABLE;
+    if (target->payload.ops) return OPEN_FAILED;
+
+    Payload payload = {0};
+    if (terminal_payload_create(&payload, app->loop, *args ? args : NULL) < 0)
+        return OPEN_FAILED;
+    if (viewport_bind_payload(target, &payload) < 0) {
+        payload.ops->destroy(payload.data);
+        return OPEN_FAILED;
+    }
+    return OPEN_CONTENT;
+}
+
 void refresh(Screen *screen, bool resize) {
     if (resize) screen_resize(screen);
-    w_clear_screen();
     render_screen(screen);
 }
 
-static void redraw(void *data) {
+static void draw_frame(void *data, int events) {
+    (void)events;
     App *app = data;
+    app->frame_pending = false;
     if (app->exiting) return;
+    app->next_frame = uv_now(&app->loop->uv) + FRAME_INTERVAL_MS;
     refresh(&app->screen, app->resize);
     app->resize = false;
+}
+
+// 空闲后的第一帧立即输出。持续输出时只安排一个尾帧，不推迟已有期限。
+static void redraw(void *data) {
+    App *app = data;
+    if (app->exiting || app->frame_pending) return;
+    uint64_t now = uv_now(&app->loop->uv);
+    if (now < app->next_frame &&
+        event_timer_start(app->frame_timer, app->next_frame - now, 0) == 0)
+        app->frame_pending = true;
+    else
+        draw_frame(app, 0);
 }
 
 static void quit(App *app, int status) {
@@ -52,9 +86,9 @@ static void on_signal(uv_signal_t *signal, int number) {
     }
 }
 
-static void dispatch(App *app, Key key) {
-    if (app->exiting || key == KEY_NONE) return;
-    InputAction action = handle_key(key, &app->screen);
+static void dispatch(App *app, KeyEvent event) {
+    if (app->exiting || event.key == KEY_NONE) return;
+    InputAction action = handle_key(&event, &app->screen);
     if (action == INPUT_QUIT) quit(app, EXIT_SUCCESS);
     if (action == INPUT_ERROR) write(STDOUT_FILENO, "\a", 1);
     if (action == INPUT_REDRAW || action == INPUT_ERROR)
@@ -99,6 +133,8 @@ static int start_input(App *app) {
         rc = uv_signal_start(handle, on_signal, numbers[i]);
         if (rc < 0) return rc;
     }
+    app->frame_timer = event_timer(app->loop, draw_frame, app);
+    if (!app->frame_timer) return -errno;
     app->key_timer = event_timer(app->loop, key_timeout, app);
     if (!app->key_timer) return -errno;
     int rc = uv_tty_init(&app->loop->uv, &app->input, STDIN_FILENO, 1);
@@ -128,6 +164,8 @@ int app_run(void) {
         return EXIT_FAILURE;
     }
     screen_init(&app.screen);
+    app.screen.cli.open = open_payload;
+    app.screen.cli.open_context = &app;
     int rc = start_input(&app);
     if (rc < 0) {
         fprintf(stderr, "line: input: %s\n", uv_strerror(rc));

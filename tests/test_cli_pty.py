@@ -57,7 +57,7 @@ def exercise(program, exit_signal=None):
         expect(layout + left + b"Ctrl+S  extend down" + hide, b"\x13")
         expect(layout + left + b"Ctrl+F  fullscreen viewport" + hide, b"\x06")
         expect(layout + left + b": \033[24;3H" + show, b":")
-        expect(b"qrabcdef\033[24;11H" + show, b"qrabcdef")
+        expect(b"qrabcdef\033[24;11H" + show, b"qr\x11abcdef")
         resize(1, 4)
         expect(b"f\033[1;4H" + show)
         resize(1, 1)
@@ -69,7 +69,10 @@ def exercise(program, exit_signal=None):
         expect(b"Esc  cancel" + hide, b"\033")
         expect(b"Down  move top down" + hide, b"\033[B")
         expect(b"Closed viewport" + hide, b":close\r")
-        expect(show, b"\x11")
+        expect(b"Ctrl+Q  close viewport" + hide, b"\x11")
+        assert process.poll() is None
+        expect(b": \033[16;3H" + show, b":")
+        expect(show, b"exit\r")
         assert process.wait(timeout=2) == 0
         assert termios.tcgetattr(slave) == before
     finally:

@@ -8,7 +8,8 @@
 struct viewport;
 typedef enum OpenResult { OPEN_UNAVAILABLE, OPEN_FAILED, OPEN_OK, OPEN_CONTENT } OpenResult;
 // 装配层负责查找类型和绑定。目标与字符串仅在调用期间借用。
-typedef OpenResult (*OpenHandler)(struct viewport *target, const char *type, const char *args);
+typedef OpenResult (*OpenHandler)(void *context, struct viewport *target,
+                                  const char *type, const char *args);
 
 typedef struct CLI {
     bool active;
@@ -17,6 +18,7 @@ typedef struct CLI {
     const char *input_error;
     char message[256];
     OpenHandler open;
+    void *open_context; // 借用，生命周期由装配层管理
 } CLI;
 
 InputAction cli_insert(CLI *cli, Key key);

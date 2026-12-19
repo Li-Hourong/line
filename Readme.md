@@ -18,7 +18,7 @@ build/                   各模式的对象文件、模块静态库、可执行�
 跨模块包含使用以 `src/` 为根的路径，例如 `"tui/tui.h"`、`"ui/screen.h"`；
 同模块内部可使用 `"viewport.h"` 等短路径。Makefile 统一设置 `-Isrc`。
 UI 层不包含 editor 的头文件。editor 和未来的 vterm 作为平行的内容模块，
-后续通过统一的 viewport payload 接口接入；目前运行视口布局和底部 CLI。
+通过统一的 viewport payload 接口接入。主程序目前尚未注册具体的内容工厂。
 
 首次构建需准备 CMake，并运行 `git submodule update --init --recursive`。
 顶层 Makefile 引入 `make/libuv.mk`，通过 CMake 构建并静态链接 libuv。
@@ -61,7 +61,21 @@ clangd 通过项目根目录的 `compile_flags.txt` 获取 C11、`-Isrc` 等公�
 
 `src/ui/payload.h` 定义 viewport 内容的公共契约。`Payload` 只包含 `void *data`
 和 `const PayloadOps *ops`；editor、vterm 或插件各自构造实例及操作表，UI 不判断具体类型。
-当前仅定义接口，尚未在 viewport 中绑定内容或路由输入。
+每个 Viewport 按值持有一个 Payload。先设置边框，再在工厂创建实例后绑定到目标窗口。
+
+```c
+// p 为工厂成功创建的 Payload，target 为目标 Viewport*。
+if (viewport_bind_payload(target, &p) < 0) {
+    p.ops->destroy(p.data);
+    return OPEN_FAILED;
+}
+return OPEN_CONTENT;
+```
+
+绑定成功清空源句柄，已有内容时返回 EBUSY。显式调用 `viewport_destroy_payload()`
+可清空窗口，关闭视口和释放链表时自动销毁内容。将已绑定的视口通过
+`viewport_list_push_front()` 插入链表时，成功后源视口也会清空内容，失败则保留。
+渲染顺序为每个视口先画背景和边框，再画正文，然后才绘制更上层的视口。
 
 `PayloadArea` 是调用时传入的临时正文区域，已扣除边框，包含终端绝对起点和实际行列数，
 不在 payload 中重复保存。`render` 追加缓冲命令，`resize` 通知尺寸，`handle_key`
@@ -82,7 +96,7 @@ clangd 通过项目根目录的 `compile_flags.txt` 获取 C11、`-Isrc` 等公�
 `Cursor` 描述终端光标状态：`position` 为从 (1, 1) 开始的实际终端坐标，
 `visible` 表示是否显示，`cursor_color` 和 `pattern` 表示外观。
 `pattern` 沿用 `set_cur_pattern()` 的样式编号；`line_color` 保留为编辑器当前行的高亮颜色。
-UI 在绘制最后一行后设置真实光标。命令输入期间显示插入光标，其他时间暂时隐藏，等待正文接入。
+UI 在绘制最后一行后定位真实光标。CLI 优先，其次是内容模式下的焦点视口。布局模式、空窗口、越界或无可用正文时隐藏光标。
 
 ## 字素、横竖线和矩形
 
@@ -177,7 +191,10 @@ if (n >= 0) write(STDOUT_FILENO, command, (size_t)n);
 `viewport_resize()`、`viewport_relocate()` 委托给它。成功返回 0，非法比例返回
 -1 并设置 `errno = EINVAL`，失败时保持比例、实际矩形、基准尺寸和样式不变。
 所有对象指针须有效；视口初始化后，不应直接修改 `position/size`，应使用上述接口。
-`viewport_init()` 和 `viewport_update_rect()` 返回 void，基准尺寸须不超过 INT_MAX，
+`viewport_init()` 初始化空视口。绑定时和正文行列数变化时调用可选的 `resize`。
+手动改变布局时若回调失败则回滚。终端整体缩放时 `viewport_update_rect()` 返回 -1
+仍保留新几何，暂停失败实例的绘制、输入和光标，下次同步时重试，其他窗口继续更新。
+基准尺寸须不超过 INT_MAX，
 换算接口依赖已合法的布局，不重复检查比例。前置条件用断言辅助检查，定义 NDEBUG
 后断言移除；必要的验证和实际更新不会依赖断言执行。
 零宽/零高合法，不强制扩大窗口；绘制有边框的实际区域仍须至少 2×2。
@@ -276,8 +293,9 @@ make
 Backspace / Delete 删除前后字符。按 Enter 提交，按 `:` 或 Esc 放弃输入。
 取消或提交普通命令后仍在布局模式，可立即用方向键调整视口，再按 Enter 返回内容模式。
 例如按 Ctrl+P，输入 `:help`，按 Enter 查看帮助。冒号用于取消，不能作为参数输入。
-输入期间 Ctrl+Q 可退出，Ctrl+N 和 Ctrl+P 不生效，q 和 r 作为普通文本输入。外层终端保留 `ISIG`，
-Ctrl+C 通常会触发 SIGINT 并退出，单改映射表无法重绑。
+输入期间 Ctrl+Q 可退出，Ctrl+N 和 Ctrl+P 不生效，q 和 r 作为普通文本输入。
+运行期间外层终端关闭 ISIG，Ctrl+C、Ctrl+Z 和 Ctrl+\ 作为控制字节进入按键路由。
+外部发送的 SIGINT 和 SIGTERM 仍会触发正常退出并恢复原有终端设置。
 
 命令区分大小写，支持最多 511 个可打印 ASCII 字符。长行随光标横向滚动，
 缩放不清空输入。超长或输入非 ASCII 时提示符变为 `!`，本次提交会报错，
@@ -305,7 +323,7 @@ Ctrl+C 通常会触发 SIGINT 并退出，单改映射表无法重绑。
 
 CLI 中显式绑定的字符优先，其余可打印字符作为文本输入。其余按键先查当前范围（`CTX_LAYOUT`、`CTX_CONTENT` 或
 `CTX_CLI`），布局和内容模式再查 `CTX_VIEW`，最后查 `CTX_GLOBAL`。
-相同范围内重复绑定取第一条。内容模式未匹配的按键预留给 payload。
+相同范围内重复绑定取第一条。内容模式未匹配的按键交给焦点视口的 payload。
 
 `input.c/.h` 负责统一按键解码及 screen 布局操作，`handle_key()` 返回是否需要重绘或退出，
 由 main 处理输出和生命周期。`buffer_input.c/.h` 保留文档编辑，入口为 `handle_buffer_key()`。

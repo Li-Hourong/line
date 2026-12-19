@@ -26,12 +26,14 @@ static void prepend_node(ViewportList *list, ViewportNode *node) {
     list->head = node;
 }
 
-ViewportNode *viewport_list_push_front(ViewportList *list, const Viewport *viewport) {
+ViewportNode *viewport_list_push_front(ViewportList *list, Viewport *viewport) {
     assert(list != NULL && viewport != NULL);
     if (list->count == SIZE_MAX || list->next_id == SIZE_MAX) { errno = EOVERFLOW; return NULL; }
     ViewportNode *node = malloc(sizeof(*node));
     if (!node) return NULL;
     node->viewport = *viewport;
+    viewport->payload = (Payload){0};
+    viewport->resize_failed = false;
     node->id = list->next_id++;
     node->owner = list;
     prepend_node(list, node);
@@ -61,16 +63,12 @@ void viewport_list_remove(ViewportList *list, ViewportNode *node) {
     assert(list != NULL && node != NULL && node->owner == list);
     unlink_node(list, node);
     list->count--;
+    viewport_destroy_payload(&node->viewport);
     free(node);
 }
 
 void viewport_list_clear(ViewportList *list) {
     if (!list) return;
-    ViewportNode *node = list->head;
-    while (node) {
-        ViewportNode *next = node->next;
-        free(node);
-        node = next;
-    }
+    while (list->head) viewport_list_remove(list, list->head);
     viewport_list_init(list);
 }

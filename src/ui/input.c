@@ -241,7 +241,12 @@ InputAction handle_key(Key key, Screen *s) {
     if (context == CTX_CLI && key >= 32 && key <= 255 &&
         (!binding || binding->context != CTX_CLI))
         return cli_insert(&s->cli, key);
-    if (!binding) return INPUT_NONE; // 内容模式的未绑定输入留给 payload。
+    if (!binding) {
+        if (context != CTX_CONTENT || !s->focus) return INPUT_NONE;
+        PayloadResult result = viewport_handle_key(&s->focus->viewport, key);
+        if (result == PAYLOAD_ERROR) return INPUT_ERROR;
+        return result == PAYLOAD_REDRAW ? INPUT_REDRAW : INPUT_NONE;
+    }
     InputAction result = run_action(s, binding->action, binding->arg);
     if (binding->action != ACT_SUBMIT && !s->cli.active && result != INPUT_NONE) {
         char name[16];

@@ -31,7 +31,8 @@ void screen_resize(Screen *s) {
     s->workspace_width = workspace_width;
     s->workspace_height = workspace_height;
     for (ViewportNode *node = s->view_list.head; node; node = node->next)
-        viewport_update_rect(&node->viewport, workspace_width, workspace_height);
+        if (viewport_update_rect(&node->viewport, workspace_width, workspace_height) < 0)
+            strcpy(s->cli.message, "Payload resize failed");
 }
 
 void screen_free(Screen* s) {
@@ -69,23 +70,30 @@ void screen_remove_viewport(Screen *s, ViewportNode *node) {
     if (was_focused) s->focus = s->view_list.head;
 }
 
+static void render_footer(Screen *s, bool focus_drawn);
+
 void render_screen(Screen* s){
     assert(s != NULL);
     size_t cap = 4096;
     char *command = malloc(cap);
     if (!command) return;
+    bool focus_drawn = false;
     // 表尾为底层，沿 prev 向顶层绘制。
     for (ViewportNode *node = s->view_list.tail; node; node = node->prev) {
-        Viewport viewport = node->viewport;
+        Viewport viewport = node->viewport; // 只读借用内容，焦点边框只改副本
         if (viewport.rect.style.borders && (viewport.rect.width < 2 || viewport.rect.height < 2)) continue;
         if (node == s->focus) viewport.rect.style.border_color = config.cursor_config.cursor_color;
         for (;;) {
             int n = render_viewport(&viewport, command, 0, cap);
             if (n >= 0) {
+                if (node == s->focus) focus_drawn = true;
                 if (n) write(STDOUT_FILENO, command, (size_t)n);
                 break;
             }
-            if (errno != ENOSPC || cap == INT_MAX) { free(command); return; }
+            if (errno != ENOSPC || cap == INT_MAX) {
+                strcpy(s->cli.message, "Viewport render failed");
+                break;
+            }
             size_t next_cap = cap > (size_t)INT_MAX / 2 ? INT_MAX : cap * 2;
             char *next = realloc(command, next_cap);
             if (!next) { free(command); return; }
@@ -94,16 +102,23 @@ void render_screen(Screen* s){
         }
     }
     free(command);
-    // render_state 暂时隔离，等待 payload 接入。
-    render_cli(s);
+    render_footer(s, focus_drawn);
 }
 
-void render_cli(Screen* s) {
+static void render_footer(Screen *s, bool focus_drawn) {
     const CLI *c = &s->cli;
     size_t width = s->workspace_width;
     unsigned row = s->terminal_height > 0 ? (unsigned)s->terminal_height : 0;
     char buf[sizeof(c->text) + sizeof(c->message) + 128];
     int n = 0;
+    Cursor cursor = config.cursor_config;
+    cursor.visible = row && width && c->active;
+    if (!c->active && s->mode == SCREEN_CONTENT && s->focus && focus_drawn)
+        viewport_get_cursor(&s->focus->viewport, &cursor);
+    if (cursor.visible) {
+        n = set_cur_color(cursor.cursor_color, buf, n, sizeof(buf));
+        n = set_cur_pattern(cursor.pattern, buf, n, sizeof(buf));
+    }
     const char *mode = s->mode == SCREEN_CONTENT ? "CONTENT MODE" : "LAYOUT MODE";
     size_t label = strlen(mode);
     // 左侧至少保留提示符和一个输入列，模式名与左侧间隔一列。
@@ -120,15 +135,19 @@ void render_cli(Screen* s) {
         if (count > room) count = room;
         n = render_text((POS){row, 1}, c->input_error ? "! " : ": ", prompt, buf, n, sizeof(buf));
         n = render_text((POS){row, prompt + 1}, c->text + start, count, buf, n, sizeof(buf));
-        n = mov_cur((POS){row, prompt + 1 + c->cursor - start}, buf, n, sizeof(buf));
+        cursor.position = (POS){row, prompt + 1 + c->cursor - start};
     } else if (row && width) {
         n = render_text_clipped((POS){row, 1}, c->message, width, NULL, buf, n, sizeof(buf));
     }
-    // 尚无 payload 提供正文光标。
-    n = set_cur_visible(row && width && c->active, buf, n, sizeof(buf));
+    if (cursor.visible) n = mov_cur(cursor.position, buf, n, sizeof(buf));
+    n = set_cur_visible(cursor.visible, buf, n, sizeof(buf));
     if (n >= 0) write(STDOUT_FILENO, buf, (size_t)n);
 }
 
+
+void render_cli(Screen *s) {
+    render_footer(s, true);
+}
 
 // void render_state(Screen* s) {
 //     if (!s || !s->focus) return;

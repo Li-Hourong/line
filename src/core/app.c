@@ -134,9 +134,9 @@ int app_run(void) {
         goto done;
     }
 
-    // 保留 ISIG，Ctrl+C 仍由宿主处理。
+    // 让 Ctrl+C、Ctrl+Z、Ctrl+\ 进入按键路由，外部信号仍由 libuv 处理。
     struct termios raw = original;
-    raw.c_lflag &= ~(ICANON | ECHO);
+    raw.c_lflag &= ~(ICANON | ECHO | ISIG);
     raw.c_iflag &= ~(IXON | ICRNL);
     raw.c_cc[VMIN] = 1;
     raw.c_cc[VTIME] = 0;

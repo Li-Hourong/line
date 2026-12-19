@@ -60,6 +60,6 @@ typedef struct payload {
 // - 所有缓冲区及参数有效性遵循 TUI 约定；内部调用由调用方保证前置条件。
 // - 绑定成功后所有权交给 viewport；绑定失败仍由调用方负责释放。
 // - 替换/关闭内容时由拥有者 destroy，之后清空 data/ops，禁止重复释放。
-// 本文件只定义内容接口，绑定、路由和尺寸同步由后续 viewport/UI 接入实现。
+// 绑定、路由和尺寸同步见 viewport.h。
 
 #endif

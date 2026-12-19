@@ -41,14 +41,14 @@ LIBRARIES := $(EDITOR_LIB) $(UI_LIB) $(TUI_LIB)
 
 TEST_NAMES := test_event test_tui test_render_primitives test_render_rect test_viewport \
               test_viewport_list test_decode test_bindings test_cli test_layout_input test_layout_failures \
-              test_screen_stack test_screen_resize test_gap_buffer test_input \
+              test_payload test_screen_stack test_screen_resize test_gap_buffer test_input \
               test_utf8 test_tab_render test_buffer_save
 TEST_BINARIES := $(addprefix $(BUILD_DIR)/tests/,$(TEST_NAMES))
 TEST_OBJECTS := $(addsuffix .o,$(TEST_BINARIES))
 
 TUI_TESTS := test_tui test_render_primitives test_render_rect
 UI_TESTS := test_viewport test_viewport_list test_decode test_bindings test_cli test_layout_input test_layout_failures \
-            test_screen_stack test_screen_resize
+            test_payload test_screen_stack test_screen_resize
 $(addprefix $(BUILD_DIR)/tests/,$(TUI_TESTS)): TEST_LIBS = $(TUI_LIB)
 $(addprefix $(BUILD_DIR)/tests/,$(UI_TESTS)): TEST_LIBS = $(UI_LIB) $(TUI_LIB)
 $(addprefix $(BUILD_DIR)/tests/,test_gap_buffer test_input test_utf8 test_tab_render test_buffer_save): TEST_LIBS = $(LIBRARIES)
@@ -57,7 +57,7 @@ WRAP_TERMINAL := -Wl,--wrap=get_terminal_width -Wl,--wrap=get_terminal_height
 $(addprefix $(BUILD_DIR)/tests/,$(TUI_TESTS)): TEST_WRAPPERS = -Wl,--wrap=write
 $(addprefix $(BUILD_DIR)/tests/,test_viewport test_cli test_layout_input): TEST_WRAPPERS = $(WRAP_TERMINAL)
 $(BUILD_DIR)/tests/test_layout_failures: TEST_WRAPPERS = $(WRAP_TERMINAL) -Wl,--wrap=malloc
-$(BUILD_DIR)/tests/test_screen_stack: TEST_WRAPPERS = $(WRAP_TERMINAL) -Wl,--wrap=write
+$(BUILD_DIR)/tests/test_payload $(BUILD_DIR)/tests/test_screen_stack: TEST_WRAPPERS = $(WRAP_TERMINAL) -Wl,--wrap=write
 $(BUILD_DIR)/tests/test_screen_resize: TEST_WRAPPERS = $(WRAP_TERMINAL) -Wl,--wrap=write -Wl,--wrap=render_screen
 $(BUILD_DIR)/tests/test_screen_resize: TEST_LIBS += $(UV_LIB)
 $(BUILD_DIR)/tests/test_event: $(BUILD_DIR)/obj/core/event.o

@@ -6,15 +6,15 @@ libvterm 屏幕，可在没有键盘输入时持续接收输出。先交付可�
 
 ## 分工与交付
 
-- [ ] 本任务负责 `src/vterm/`、`tests/vterm/` 和模块 README。提供独立构建、
+- [x] 本任务负责 `src/vterm/`、`tests/vterm/` 和模块 README。提供独立构建、
   测试入口，例如从仓库根运行 `make -C src/vterm test`。复用现有 TUI。
-- [ ] 阅读 `src/ui/payload.h`、`src/ui/input.h`、`src/tui/tui.h`。
+- [x] 阅读 `src/ui/payload.h`、`src/ui/input.h`、`src/tui/tui.h`。
   对外暴露 Payload 工厂和非阻塞 I/O 接口，隐藏 libvterm 类型。
   不依赖 Editor、Buffer、Screen 或 Viewport，不保存 PayloadArea 指针。
-- [ ] 先检查 `pkg-config --modversion vterm`。交接时本机未找到 vterm.pc
-  或常用路径下的 vterm.h。记录实际验证的依赖版本、安装和链接方法。
+- [x] 本机 pkg-config 未找到 vterm.pc，现通过子模块静态构建 libvterm v0.3.3。
+  依赖版本、初始化和链接方法见 README。
   缺依赖时给出明确提示，保持主项目原有构建可用。避免将本地头文件命名为 vterm.h。
-- [ ] 共享接口、根 Makefile、主循环、UI 和 CLI 由宿主接入方负责。
+- [x] 共享接口、根 Makefile、主循环、UI 和 CLI 由宿主接入方负责。
   交付时列出公开头文件、源文件、链接参数、测试命令及未验证项。
 
 ## 建议的模块接口
@@ -22,52 +22,52 @@ libvterm 屏幕，可在没有键盘输入时持续接收输出。先交付可�
 通过 `core/event.h` 借用宿主事件循环，终端不直接包含 libuv 头文件。
 建议工厂签名为 `int terminal_payload_create(Payload *out, EventLoop *loop, const char *shell_path)`。
 
-- [ ] `shell_path == NULL` 时使用有效的 `$SHELL`，否则回退到 `/bin/sh`。
+- [x] `shell_path == NULL` 时使用有效的 `$SHELL`，否则回退到 `/bin/sh`。
   显式路径用于测试和指定 shell。首版无需解析命令字符串。
   创建失败清理已分配资源并保留 errno，成功后按 Payload 所有权约定移交。
-- [ ] 可在首次收到非零正文尺寸时启动 shell，保证它从一开始就知道正确尺寸。
+- [x] 可在首次收到非零正文尺寸时启动 shell，保证它从一开始就知道正确尺寸。
   通过 `event_watch_fd` 注册 master，使用 `event_update_fd` 调整读写兴趣，
   屏幕变化时调用 `event_request_redraw`。销毁前先 `event_unwatch`，再关闭 fd 和释放实例。
   可用 `event_timer` 非阻塞检查子进程退出，避免在回调中阻塞等待。
 
 ## 终端会话与数据流
 
-- [ ] 使用 PTY 启动带控制终端的交互式 shell，可用 `forkpty`。子进程使用
+- [x] 使用 PTY 启动带控制终端的交互式 shell，可用 `forkpty`。子进程使用
   正常终端行规程，避免继承宿主的无回显、非规范输入设置。关闭无关描述符，
   确保后启动的 shell 不持有其他会话的 master。处理 exec 失败。
-- [ ] master 使用非阻塞 I/O。读到的字节交给 libvterm 解析，更新屏幕和光标。
+- [x] master 使用非阻塞 I/O。读到的字节交给 libvterm 解析，更新屏幕和光标。
   键盘编码结果及终端查询应答都写回对应 master。禁止把子进程原始输出
   直接转发给外层终端，避免清屏、移动光标等控制序列影响其他窗口。
-- [ ] 处理短读写、EINTR、EAGAIN 和挂断。待写数据排队，有积压时才请求
+- [x] 处理短读写、EINTR、EAGAIN 和挂断。待写数据排队，有积压时才请求
   EVENT_WRITE。每轮限制处理量，持续输出不能饿死其他窗口。挂断时先读完尾部数据。
-- [ ] shell 自行退出后保留最后一屏、隐藏光标并停止监听失效 fd。
+- [x] shell 自行退出后保留最后一屏、隐藏光标并停止监听失效 fd。
   关闭实例时释放解析器、队列和 PTY，终止并回收所属子进程。处理子进程
   不及时退出的情况，避免无限等待、僵尸进程或误回收其他实例的子进程。
 
 ## 实现 PayloadOps
 
-- [ ] `resize` 同步 libvterm 网格和 PTY 窗口尺寸（TIOCSWINSZ），使用扣除边框
+- [x] `resize` 同步 libvterm 网格和 PTY 窗口尺寸（TIOCSWINSZ），使用扣除边框
   后的行列数。零尺寸时暂停显示，保留会话并继续处理输出。恢复后重新同步。
-- [ ] `handle_key` 处理普通字节、UTF-8、Enter、Tab、退格、Esc、方向键、
+- [x] `handle_key` 处理普通字节、UTF-8、Enter、Tab、退格、Esc、方向键、
   Home/End、Delete 和可收到的控制键。Key 的 1..255 是输入字节，
   不要把 UTF-8 的每个字节当成独立码点再次编码。特殊键按终端模式编码。
-- [ ] `render` 从屏幕网格读取字符和颜色，按 PayloadArea 的绝对起点绘制。
+- [x] `render` 从屏幕网格读取字符和颜色，按 PayloadArea 的绝对起点绘制。
   支持普通字符和中文宽字符，正确处理续格、右边缘和反色。仅追加 TUI 命令，
   恢复颜色，不清除区域外内容。零尺寸无输出。遵循负 n 传播和 ENOSPC 重试约定。
   渲染必须只读，不在其中读取 PTY、推进会话或清除后续重绘所需的状态。
-- [ ] `get_cursor` 将网格的零基位置换算成区域内的一基终端坐标。
+- [x] `get_cursor` 将网格的零基位置换算成区域内的一基终端坐标。
   尊重应用隐藏光标的请求，越界或零尺寸时隐藏。真实光标由 Screen 统一控制。
-- [ ] `destroy` 完成会话清理。首版暂缓滚动历史、鼠标、剪贴板及复杂字素簇。
+- [x] `destroy` 完成会话清理。首版暂缓滚动历史、鼠标、剪贴板及复杂字素簇。
 
 ## 独立验收（本任务完成标准）
 
-- [ ] 用测试驱动创建两个实例，调用 resize 和 PayloadOps，并驱动独立 EventLoop。
+- [x] 用测试驱动创建两个实例，调用 resize 和 PayloadOps，并驱动独立 EventLoop。
   一个执行延迟输出，另一个持续交互。没有新按键时延迟输出仍出现，内容互不串扰。
-- [ ] 在真实 PTY 中用 `stty size` 校验初始尺寸和缩放结果，覆盖缩到零再恢复。
+- [x] 在真实 PTY 中用 `stty size` 校验初始尺寸和缩放结果，覆盖缩到零再恢复。
   验证输入回显、换行、退格、中文及子进程退出后的最后一段输出。
-- [ ] 用可控字节流检查颜色、光标定位和隐藏、清屏、宽字符裁剪。
+- [x] 用可控字节流检查颜色、光标定位和隐藏、清屏、宽字符裁剪。
   在非 (1,1) 起点验证不会擦除邻窗。小容量失败后重试与一次成功的结果一致。
-- [ ] 测试无效 shell 路径、主动关闭、自然退出、反复创建销毁以及关闭其中一个
+- [x] 测试无效 shell 路径、主动关闭、自然退出、反复创建销毁以及关闭其中一个
   会话后另一个仍可工作。测试设置超时，运行 ASan/UBSan 并记录结果。
 
 ## 宿主接入清单（由主线负责，不阻塞上述开发）

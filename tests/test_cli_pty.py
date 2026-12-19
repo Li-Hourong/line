@@ -38,12 +38,15 @@ def exercise(program, exit_signal=None):
         layout = b"\033[24;70HLAYOUT MODE"
         left = b"\033[24;1H"
         expect(content + hide)
+        assert not (termios.tcgetattr(slave)[3] & termios.ISIG)
         if exit_signal:
             process.send_signal(exit_signal)
             expect(show)
             assert process.wait(timeout=2) == 0
             assert termios.tcgetattr(slave) == before
             return
+        # Ctrl+C、Ctrl+Z、Ctrl+\ 不应中断宿主，后续按键仍可正常处理。
+        os.write(master, b"\x03\x1a\x1c")
         for _ in range(2):
             expect(layout + left + b"Ctrl+N  new viewport" + hide, b"\x0e")
         expect(content + left + b"Enter  content mode" + hide, b"\r")

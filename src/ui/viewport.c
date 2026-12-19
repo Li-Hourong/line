@@ -20,9 +20,63 @@ static size_t relative_boundary(double ratio, size_t extent) {
     return (size_t)scaled;
 }
 
-void viewport_update_rect(Viewport *v, size_t base_width, size_t base_height) {
+PayloadArea viewport_get_area(const Viewport *v) {
+    const Rect *r = &v->rect;
+    unsigned sides = r->style.borders;
+    unsigned top = !!(sides & BORDER_TOP), left = !!(sides & BORDER_LEFT);
+    unsigned rows = top + !!(sides & BORDER_BOTTOM);
+    unsigned cols = left + !!(sides & BORDER_RIGHT);
+    return (PayloadArea){
+        .origin = {r->position.row + top, r->position.col + left},
+        .rows = r->height > rows ? r->height - rows : 0,
+        .cols = r->width > cols ? r->width - cols : 0,
+    };
+}
+
+int viewport_bind_payload(Viewport *v, Payload *payload) {
+    if (v->payload.ops) { errno = EBUSY; return -1; }
+    const PayloadOps *ops = payload->ops;
+    if (!ops || !ops->render || !ops->destroy) { errno = EINVAL; return -1; }
+    PayloadArea area = viewport_get_area(v);
+    if (ops->resize && ops->resize(payload->data, area.rows, area.cols) < 0)
+        return -1;
+    v->payload = *payload;
+    *payload = (Payload){0};
+    return 0;
+}
+
+void viewport_destroy_payload(Viewport *v) {
+    Payload p = v->payload;
+    v->payload = (Payload){0};
+    v->resize_failed = false;
+    if (p.ops) p.ops->destroy(p.data);
+}
+
+PayloadResult viewport_handle_key(Viewport *v, Key key) {
+    const Payload *p = &v->payload;
+    if (!p->ops || !p->ops->handle_key || key == KEY_NONE) return PAYLOAD_NONE;
+    if (v->resize_failed) { errno = EIO; return PAYLOAD_ERROR; }
+    return p->ops->handle_key(p->data, key);
+}
+
+void viewport_get_cursor(const Viewport *v, Cursor *cursor) {
+    *cursor = config.cursor_config;
+    cursor->visible = false;
+    const Payload *p = &v->payload;
+    if (!p->ops || !p->ops->get_cursor || v->resize_failed) return;
+    PayloadArea a = viewport_get_area(v);
+    if (!a.rows || !a.cols) return;
+    p->ops->get_cursor(p->data, &a, cursor);
+    POS pos = cursor->position;
+    if (pos.row < a.origin.row || pos.row - a.origin.row >= a.rows ||
+        pos.col < a.origin.col || pos.col - a.origin.col >= a.cols)
+        cursor->visible = false;
+}
+
+int viewport_update_rect(Viewport *v, size_t base_width, size_t base_height) {
     assert(v != NULL);
     assert(base_width <= INT_MAX && base_height <= INT_MAX);
+    PayloadArea old = viewport_get_area(v);
     double right_ratio = (double)v->position.col + v->size.width;
     double bottom_ratio = (double)v->position.row + v->size.height;
     // set_layout 已验证边界；这里只消除允许的 float 表示误差。
@@ -38,6 +92,16 @@ void viewport_update_rect(Viewport *v, size_t base_width, size_t base_height) {
     v->rect.position = (POS){(unsigned int)top + 1, (unsigned int)left + 1};
     v->rect.width = right - left;
     v->rect.height = bottom - top;
+
+    Payload *p = &v->payload;
+    if (p->ops && p->ops->resize) {
+        PayloadArea area = viewport_get_area(v);
+        if (v->resize_failed || old.rows != area.rows || old.cols != area.cols) {
+            v->resize_failed = p->ops->resize(p->data, area.rows, area.cols) < 0;
+            if (v->resize_failed) return -1;
+        }
+    }
+    return 0;
 }
 
 void viewport_init(Viewport *v, size_t base_width, size_t base_height) {
@@ -66,9 +130,13 @@ int viewport_set_layout(Viewport *v, RPOS position, Size size) {
         errno = EINVAL;
         return -1;
     }
+    Viewport previous = *v; // 借用快照，仅用于回滚布局
     v->position = position;
     v->size = size;
-    viewport_update_rect(v, v->base_width, v->base_height);
+    if (viewport_update_rect(v, v->base_width, v->base_height) < 0) {
+        *v = previous;
+        return -1;
+    }
     return 0;
 }
 
@@ -85,5 +153,11 @@ int viewport_relocate(Viewport *v, RPOS position) {
 int render_viewport(Viewport *v, char *buf, int n, size_t cap) {
     if (n < 0) return n;
     assert(v != NULL);
-    return render_rect(&v->rect, buf, n, cap);
+    n = render_rect(&v->rect, buf, n, cap);
+    const Payload *p = &v->payload;
+    if (n < 0 || !p->ops || v->resize_failed) return n;
+    PayloadArea area = viewport_get_area(v);
+    if (!area.rows || !area.cols) return n;
+    n = p->ops->render(p->data, &area, buf, n, cap);
+    return reset_color(buf, n, cap);
 }
